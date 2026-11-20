@@ -90,7 +90,9 @@ Decided with @me 2026-11-20 (gate iteration 2; design decisions, not ticket line
   CHANGED by S2 (its expected order flips for the tied pair, and so does the cut assertion at `hook.rs:731-736`,
   `most_reminded` `["second","fourth"]` becoming `["fourth","second"]`); it was the guard of #17 that "ranking does not change yet".
   S2 also renames that test (its name says equal counts keep score order, which becomes false) and rewrites its comment
-  at `hook.rs:704-705`, which states the old rule.
+  at `hook.rs:702-703`, which states the old rule.
+- MEASURED 2026-11-20 (`src/query.rs`): `git` and `push` are not in `STOPWORDS` (`query.rs:25`) and pass
+  `MIN_TERM_CHARS = 2` (`query.rs:13`), so a "git push" query yields two usable terms.
 - MEASURED: tests are in-source `#[cfg(test)] mod tests` (`hook.rs:246`, `mcp.rs:392`, `store.rs:617`, `main.rs:822`) plus
   integration files in `tests/` (`cli.rs` runs the real binary). `tests/no_magic_numbers.rs` fails on any non-0/1 literal
   outside a named `const`, so every number in new code and tests is a `const`.
@@ -160,6 +162,21 @@ tests prints `0 passed` and must not count as done).
 | S5 | `skills/lessons/SKILL.md` line 14 (step 1 of "Before a task: search"): command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
 | S6 | `README.md` four sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 269 MCP row: ranked by reminder count (T1, D4); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3) | D1, D2, D3, D4, T1, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 and 269 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
 
+STEP LEDGER (a cold agent reads this first; update Status and Evidence in the same commit as the step):
+
+| Step | Status | Evidence | Read first | STOP if |
+|---|---|---|---|---|
+| S1 | pending | none | Design, Premises, `store.rs:407-466` | baseline `cargo test` is not green |
+| S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
+| S3 | pending | none | S2 evidence, D5, `hook.rs:87-135`, `mcp.rs:344-365` | S2 is not done |
+| S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-766` | `search_by_reminders` does not exist in `hook.rs` |
+| S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | the `--by-reminders` flag is not in `lessons search --help` |
+| S6 | pending | none | S5 evidence, D8, README lines 76, 124, 269, 270 | any earlier step is not done, or a cited README line has moved |
+
+Standing constraints for every step: edit only the files its row names; no non-0/1 literal outside a named `const`
+(`tests/no_magic_numbers.rs`); no `git checkout` to restore a mutation (scratch copy plus `cmp`); push only on explicit
+permission from @me, by remote name, never forced.
+
 ## Tests
 
 Mutation runs: each mutation row is run per the Falsifiability bullet below (scratch copy, stderr compile-error check,
@@ -179,7 +196,7 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | store: with `REMINDED_POOL_CAP + 1` matching reminded lessons, the reminded half adds at most `REMINDED_POOL_CAP` | D7 | drop the limit from the reminded query |
 | hook: lesson with bypassed 3 at score rank beyond `max_results x BOOST_POOL_FACTOR` and sharing 4 words with the prompt is printed | D2 | revert S2's pool to `search_all` |
 | hook: same lesson sharing too few words is NOT printed (filter still applies; extends `hook.rs:521`, MEASURED: `a_bypassed_lesson_that_fails_the_relevance_filter_is_still_not_printed` sets `bypassed = 9` on every lesson, sends the one-word prompt `perl`, asserts empty output; it is a one-word case, not 2) | D2 | skip the filter for `bypassed >= 1` |
-| hook: `hook.rs:701` updated and renamed, comment `hook.rs:704-705` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
+| hook: `hook.rs:701` updated and renamed, comment `hook.rs:702-703` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
 | hook: current-repo lesson still beats a higher count (`hook.rs:740`, unchanged) | D4 scope | drop the partition |
 | mcp: `search_lessons` returns a bypassed-3 lesson ranked below `limit` by score, first (extends `mcp.rs:644`); two reminded lessons with equal counts come back newest stamp first | T1, D3, D4 | call `search_all` (old path); drop the stamp key |
 | mcp: an unreminded lesson with a better score and a `context` naming the test process's current directory (built at runtime from `std::env::current_dir()`) never outranks a reminded one | D4 | pass `std::env::current_dir()` to `order_candidates` (the old path, which boosts); temporarily wire `search_by_reminders` to that private `hook.rs` function to try it |
@@ -231,8 +248,8 @@ Test classes (testing.md):
   `store.rs:407-466` `0f7c1f5` 2026-11-10; `skills/lessons/SKILL.md:14` `8e7c99e` 2026-11-12 (later edits elsewhere in
   the file: `6b30a01`, `7aa0442`, `265a081` 2026-11-18); `README.md:76` `df8e60e` 2026-11-10, `README.md:124` `265a081`
   2026-11-18, `README.md:269-270` `24126ee` 2026-11-18.
-- Ticket history: #12 (bypassed counter and hook ranking, `cbc892e` to `96156b4`, last commit `7aa0442`), #17
-  (`last_bypassed_at`, `f0ccf88` to `f966de6`, last commit `24126ee`;
+- Ticket history: #12 (bypassed counter and hook ranking, `cbc892e` to `96156b4`, last fix commit `7aa0442`), #17
+  (`last_bypassed_at`, `f0ccf88` to `f966de6`, last fix commit `24126ee`;
   it said "Ranking does not use it yet: see #19"), #34 (session-start hook; says "#19 ranks by bypassed, but only
   among lessons that already matched"; out of scope here, it reuses `sort_by_reminders` later).
 - PRs: none. MEASURED 2026-11-20: `gh pr list -R HidekiAI/llm-lessons --state all --limit 50` printed nothing, so no PR
@@ -278,6 +295,6 @@ Iteration-2 to-do, all APPLIED 2026-11-20:
 - Vacuous MCP "no repo boost" test replaced (mutation: call `order_candidates` with the current directory).
 - Every "Done when" asserts a nonzero passed count; full `cargo test` before each commit (S-steps header).
 - Repeat-after-refusal stated as not applicable (Test classes).
-- Race inside `reminder_pool`: accepted, D6. Reminded-only query bounded: D7 (cap 100, measured 4).
+- Race inside `reminder_pool`: accepted, D6. Reminded-only query bounded: D7 (cap 100, measured 4 to 5).
 - S5 skill test: `include_str!` path checked from `src/main.rs`; Provenance blame extended (`8f1d9db`, README, SKILL.md).
 - After the plan passes: record each gate finding as its own issue (the `plan-ticket-gate` Persist rule), see TODO step 4.
