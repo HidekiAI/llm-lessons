@@ -124,8 +124,11 @@ pub fn sort_by_reminders(mut_hits: &mut [SearchHit]) {
 pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_pool: usize) -> Result<Vec<SearchHit>>;
 ```
 
-- `search` gets a private `only_reminded: bool` (adds `AND l.bypassed >= 1`; the caller passes `REMINDED_POOL_CAP` as the
-  limit, D7) so the SQL stays one statement body; `search_all` keeps its signature and callers (`store.rs:407-466`).
+- `search` (`pub`, `store.rs:407`) gets an `only_reminded: bool` parameter (adds `AND l.bypassed >= 1`; the caller passes
+  `REMINDED_POOL_CAP` as the limit, D7) so the SQL stays one statement body. MEASURED 2026-11-20: it has 6 call sites,
+  `search_all` (`store.rs:460`) and the test helper `search_ids` (`store.rs:968`) plus four direct test calls
+  (`store.rs:1098`, `1109`, `1148`, `1160`); S1 updates all of them in the same commit. `search_all` keeps its own
+  signature and its callers.
 - `reminder_pool` = `search_all(score_pool)` chained with the reminded-only search of every file, deduplicated by
   `(domain, id)`, then `total_cmp` on score (the same order `search_all` returns). Its two queries are not one snapshot
   (accepted, D6).
@@ -155,14 +158,15 @@ tests prints `0 passed` and must not count as done).
 
 | Step | Change | Serves | Done when |
 |---|---|---|---|
-| S1 | `src/store.rs`: `sort_by_reminders`; `search` gains the reminded-only mode; `REMINDED_POOL_CAP`; `reminder_pool`; unit tests below | D2, D3, D7, T6 | `cargo test store::` passes at least one test (grep above); each S1 mutation in Tests goes red |
+| S1 | `src/store.rs`: `sort_by_reminders`; `search` gains the reminded-only mode and its callers (`search_all`, `search_ids`, four test calls) are updated; `REMINDED_POOL_CAP`; `reminder_pool`; unit tests below | D2, D3, D7, T6 | `cargo test store::` passes at least one test (grep above); each S1 mutation in Tests goes red |
 | S2 | `src/hook.rs`: pool via `reminder_pool`; `order_candidates` calls `sort_by_reminders`; rewrite the stale pool comment at `hook.rs:58-60`; change `hook.rs:701` test per D3; add the pool-cut test | D2, D3 | `cargo test hook::` passes at least one test; mutations red |
-| S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design); `src/mcp.rs:356`: `search_lessons` calls it; no repo boost | T1, T2, D4, D5 | `cargo test mcp::` passes at least one test; mutations red |
+| S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design); `src/mcp.rs:356`: `search_lessons` calls it; no repo boost | T1, T2, D4, D5 | `cargo test mcp::` and `cargo test hook::` each pass at least one test (the `query_weight` test lives in `hook::`); mutations red |
 | S4 | `src/main.rs`: `Search` gets `#[arg(long)] by_reminders: bool` (help: "Rank by how often the user had to remind the agent, then newest reminder; for agents"); `run_search` calls `hook::search_by_reminders` when set, else the unchanged `search_all` path. Bar and `--raw` skip per D5 | D1, D5, T3, T6 | `cargo test --test cli` passes at least one test; mutations red |
 | S5 | `skills/lessons/SKILL.md` line 14 (step 1 of "Before a task: search"): command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
 | S6 | `README.md` four sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 269 MCP row: ranked by reminder count (T1, D4); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3) | D1, D2, D3, D4, T1, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 and 269 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
 
-STEP LEDGER (a cold agent reads this first; update Status and Evidence in the same commit as the step):
+STEP LEDGER (a cold agent reads this first; update Status and Evidence in the same commit as the step; Evidence is
+the pasted output of that step's "Done when" command, with the commit hash):
 
 | Step | Status | Evidence | Read first | STOP if |
 |---|---|---|---|---|
@@ -170,7 +174,7 @@ STEP LEDGER (a cold agent reads this first; update Status and Evidence in the sa
 | S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
 | S3 | pending | none | S2 evidence, D5, `hook.rs:87-135`, `mcp.rs:344-365` | S2 is not done |
 | S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-766` | `search_by_reminders` does not exist in `hook.rs` |
-| S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | the `--by-reminders` flag is not in `lessons search --help` |
+| S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
 | S6 | pending | none | S5 evidence, D8, README lines 76, 124, 269, 270 | any earlier step is not done, or a cited README line has moved |
 
 Standing constraints for every step: edit only the files its row names; no non-0/1 literal outside a named `const`
@@ -204,7 +208,7 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | mcp: query "git push"-shaped (2 terms) still finds a reminded lesson sharing both (D5 bar) | T5, D5 | use fixed `MIN_SHARED_WEIGHT` as the bar |
 | hook: `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
 | cli (`tests/cli.rs`): without the flag, a reminded lesson stays in text-score order and an out-of-limit one stays absent (`search --limit 1`) | T3, D1 | make `run_search` always call the reminder path |
-| cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag; apply the flag on the text (non-JSON) path only, JSON path keeps `search_all` (this row's JSON half goes red, the text half stays green) |
+| cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag in `run_search` (`main.rs:750-757`, which computes `hits` once before branching on format at `main.rs:760-765`, so the JSON and text halves both go red) |
 | cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | add an id tiebreak to the `sort_by_reminders` comparator (same mutation as the isolated stable-tie row; here the fixture holds three lessons with equal `bypassed` and equal stamp, ids against score order, so it bites end to end) |
 | cli: `--by-reminders --raw` runs (no filter, D5) and returns the reminded lesson first | D1, D5 | apply the filter to raw queries |
 | skill (`main.rs` tests, name starts `skill_`): `include_str!("../skills/lessons/SKILL.md")` contains `lessons search --by-reminders`; the path resolves from `src/main.rs` and the file is tracked | D1 | delete the flag from SKILL.md |
