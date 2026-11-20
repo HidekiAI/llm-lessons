@@ -14,7 +14,8 @@ Status 2026-11-20: plan only, no code. Branch `feat/search-rank-reminders`. Gate
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
 2. DONE 2026-11-20: iteration-2 to-do applied (see "Plan gate").
 3. DONE 2026-11-20: `plan-ticket-gate` iteration 3 passed at 94/100, accepted by @me; its findings handled (see "Plan gate").
-4. Once it passes: record each gate finding as its own issue (closed, with how it was fixed), and commit the plan.
+4. PENDING: record each gate finding (gate iterations 1 to 3 and the self-review) as its own issue (closed, with how it
+   was fixed). The plan itself is committed.
 5. Ask @me whether to code S1 (Rust) with the `coding-assistant` skill or have the assistant write it. Tests come
    first and the assistant writes them.
 6. Code S1-S6 in order; full `cargo test` before each commit; self-review must reach a dev-score of 95/100.
@@ -88,6 +89,8 @@ Decided with @me 2026-11-20 (gate iteration 2; design decisions, not ticket line
   tied pair `last_bypassed_at` values opposite to score and asserts score order. D3 reverses that rule, so this test is
   CHANGED by S2 (its expected order flips for the tied pair, and so does the cut assertion at `hook.rs:731-736`,
   `most_reminded` `["second","fourth"]` becoming `["fourth","second"]`); it was the guard of #17 that "ranking does not change yet".
+  S2 also renames that test (its name says equal counts keep score order, which becomes false) and rewrites its comment
+  at `hook.rs:704-705`, which states the old rule.
 - MEASURED: tests are in-source `#[cfg(test)] mod tests` (`hook.rs:246`, `mcp.rs:392`, `store.rs:617`, `main.rs:822`) plus
   integration files in `tests/` (`cli.rs` runs the real binary). `tests/no_magic_numbers.rs` fails on any non-0/1 literal
   outside a named `const`, so every number in new code and tests is a `const`.
@@ -125,7 +128,8 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
   `(domain, id)`, then `total_cmp` on score (the same order `search_all` returns). Its two queries are not one snapshot
   (accepted, D6).
 - `hook::search_by_reminders(opened, search_text, raw, limit)` (new, `pub(crate)`, in `hook.rs` because that file owns
-  `shared_weight` and the relevance constants): `reminder_pool(limit x BOOST_POOL_FACTOR)`, relevance filter with the
+  `shared_weight` and the relevance constants): `reminder_pool(limit.saturating_mul(BOOST_POOL_FACTOR))` (saturating like the hook at `hook.rs:64`; the MCP `limit`
+  is caller-supplied, `mcp.rs:266`), relevance filter with the
   D5 bar (no filter when `raw`, D5), `sort_by_reminders`, `truncate(limit)`. Used by CLI `--by-reminders` and MCP.
   A move of the relevance code to its own module is a follow-up, not this ticket.
 - D5 bar function (new, owned by S3, private in `hook.rs` beside `shared_weight` at `hook.rs:114`):
@@ -169,13 +173,13 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 |---|---|---|
 | store: `sort_by_reminders` puts counts 3, 1, 0 first in that order whatever the incoming score order | D3, D1 | sort ascending; drop the bypassed key |
 | store: equal counts, `LATER` before `EARLIER` before `None`, whatever the incoming order | D3 | compare `last_bypassed_at` ascending; drop the second key; `None` first |
-| store: equal count and equal stamp keep incoming score order (stable); tested on `sort_by_reminders` in isolation over a hand-built `Vec<SearchHit>` with explicit `score` fields, no database | D3 | use `sort_unstable_by` with a tiebreak on id |
+| store: equal count and equal stamp keep incoming score order (stable); tested on `sort_by_reminders` in isolation over a hand-built `Vec<SearchHit>` with explicit `score` fields, no database. Fixture: 3 hits with equal count and equal stamp, ids descending against the incoming score order | D3 | add an id tiebreak to the comparator. MEASURED 2026-11-20 (scratch `rustc` 1.95.0 program, lists of 3 to 200 equal-key items, ids against incoming order): the id tiebreak differs from the stable result at every size, so this mutation is red; a key-only `sort_unstable_by` matched the stable result at every size, so it is NOT a valid mutation here |
 | store: `reminder_pool` with `score_pool` 1 over 3 matching lessons where the reminded one has the worst score: returns it plus the best; duplicates collapsed when the reminded one is also in the top | D2, T5 | drop the reminded-only half; drop the dedup (shows twice) |
 | store: `reminder_pool` skips a retired (`superseded_by`) reminded lesson | D2 | drop `superseded_by IS NULL` from the reminded query |
 | store: with `REMINDED_POOL_CAP + 1` matching reminded lessons, the reminded half adds at most `REMINDED_POOL_CAP` | D7 | drop the limit from the reminded query |
 | hook: lesson with bypassed 3 at score rank beyond `max_results x BOOST_POOL_FACTOR` and sharing 4 words with the prompt is printed | D2 | revert S2's pool to `search_all` |
 | hook: same lesson sharing too few words is NOT printed (filter still applies; extends `hook.rs:521`, MEASURED: `a_bypassed_lesson_that_fails_the_relevance_filter_is_still_not_printed` sets `bypassed = 9` on every lesson, sends the one-word prompt `perl`, asserts empty output; it is a one-word case, not 2) | D2 | skip the filter for `bypassed >= 1` |
-| hook: `hook.rs:701` updated: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
+| hook: `hook.rs:701` updated and renamed, comment `hook.rs:704-705` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
 | hook: current-repo lesson still beats a higher count (`hook.rs:740`, unchanged) | D4 scope | drop the partition |
 | mcp: `search_lessons` returns a bypassed-3 lesson ranked below `limit` by score, first (extends `mcp.rs:644`); two reminded lessons with equal counts come back newest stamp first | T1, D3, D4 | call `search_all` (old path); drop the stamp key |
 | mcp: an unreminded lesson with a better score and a `context` naming the test process's current directory (built at runtime from `std::env::current_dir()`) never outranks a reminded one | D4 | pass `std::env::current_dir()` to `order_candidates` (the old path, which boosts); temporarily wire `search_by_reminders` to that private `hook.rs` function to try it |
@@ -184,7 +188,7 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | hook: `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
 | cli (`tests/cli.rs`): without the flag, a reminded lesson stays in text-score order and an out-of-limit one stays absent (`search --limit 1`) | T3, D1 | make `run_search` always call the reminder path |
 | cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag; apply the flag on the text (non-JSON) path only, JSON path keeps `search_all` (this row's JSON half goes red, the text half stays green) |
-| cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | dedup `reminder_pool` through a `HashMap`/`HashSet` and collect in its iteration order; drop the stable tiebreak (`sort_unstable_by` in `sort_by_reminders`). The fixture holds two lessons with equal `bypassed` and equal stamp, so the tie mutations can bite |
+| cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | add an id tiebreak to the `sort_by_reminders` comparator (same mutation as the isolated stable-tie row; here the fixture holds three lessons with equal `bypassed` and equal stamp, ids against score order, so it bites end to end) |
 | cli: `--by-reminders --raw` runs (no filter, D5) and returns the reminded lesson first | D1, D5 | apply the filter to raw queries |
 | skill (`main.rs` tests, name starts `skill_`): `include_str!("../skills/lessons/SKILL.md")` contains `lessons search --by-reminders`; the path resolves from `src/main.rs` and the file is tracked | D1 | delete the flag from SKILL.md |
 
@@ -227,7 +231,8 @@ Test classes (testing.md):
   `store.rs:407-466` `0f7c1f5` 2026-11-10; `skills/lessons/SKILL.md:14` `8e7c99e` 2026-11-12 (later edits elsewhere in
   the file: `6b30a01`, `7aa0442`, `265a081` 2026-11-18); `README.md:76` `df8e60e` 2026-11-10, `README.md:124` `265a081`
   2026-11-18, `README.md:269-270` `24126ee` 2026-11-18.
-- Ticket history: #12 (bypassed counter and hook ranking, shipped `7aa0442`), #17 (`last_bypassed_at`, shipped `24126ee`;
+- Ticket history: #12 (bypassed counter and hook ranking, `cbc892e` to `96156b4`, last commit `7aa0442`), #17
+  (`last_bypassed_at`, `f0ccf88` to `f966de6`, last commit `24126ee`;
   it said "Ranking does not use it yet: see #19"), #34 (session-start hook; says "#19 ranks by bypassed, but only
   among lessons that already matched"; out of scope here, it reuses `sort_by_reminders` later).
 - PRs: none. MEASURED 2026-11-20: `gh pr list -R HidekiAI/llm-lessons --state all --limit 50` printed nothing, so no PR
@@ -240,6 +245,8 @@ Test classes (testing.md):
 
 - Move `shared_weight` and the relevance constants out of `hook.rs` into a shared module.
 - Update installed skills (`setup.sh` never overwrites `SKILL.md`), e.g. an update subcommand or a note in the README.
+  Until then an existing install gets the new flag only if its owner updates `SKILL.md`; the hook and MCP changes
+  apply at once.
 - Make the plain CLI flag the default later, if the owner wants (D1 says no for now).
 - #34 session-start hook reusing `sort_by_reminders`.
 - Make `REMINDED_POOL_CAP` (D7) configurable in the config file (`config.toml`; @me said yaml, the file is TOML).
@@ -249,7 +256,7 @@ Test classes (testing.md):
 ## Plan gate
 
 Current step: plan gate iteration 3 scored 94/100 on 2026-11-20 (pass 90); @me accepted it ("close enough, I'll take
-94/100"). The iteration-3 findings (E1-E4) and the self-review items were handled in one editing pass 2026-11-20: mutation
+94/100"). The iteration-3 findings and the self-review items were handled in one editing pass 2026-11-20: mutation
 restore via scratch copy plus `cmp` (never `git checkout`), tie fixture stated, `--raw` labelled an existing flag
 (MEASURED `main.rs:90-92`), compile-error check cited with its lesson, `query_weight` named and owned by S3 with an
 identifier-weight test, README ordering sentence and the stale `hook.rs:58-60` comment assigned (S6, S2), D7 count
