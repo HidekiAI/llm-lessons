@@ -93,7 +93,7 @@ Decided with @me 2026-11-20 (gate iteration 2; design decisions, not ticket line
   at `hook.rs:702-703`, which states the old rule.
 - MEASURED 2026-11-20 (`src/query.rs`): `git` and `push` are not in `STOPWORDS` (`query.rs:25`) and pass
   `MIN_TERM_CHARS = 2` (`query.rs:13`), so a "git push" query yields two usable terms.
-- MEASURED: tests are in-source `#[cfg(test)] mod tests` (`hook.rs:246`, `mcp.rs:392`, `store.rs:617`, `main.rs:822`) plus
+- MEASURED: tests are in-source `#[cfg(test)] mod tests` (`#[cfg(test)]` at `hook.rs:245`, `mcp.rs:391`, `store.rs:616`, `main.rs:821`; each `mod tests {` is the next line) plus
   integration files in `tests/` (`cli.rs` runs the real binary). `tests/no_magic_numbers.rs` fails on any non-0/1 literal
   outside a named `const`, so every number in new code and tests is a `const`.
 - MEASURED: `scripts/setup.sh` never overwrites an existing `SKILL.md` (README line 51). An existing install keeps the old
@@ -132,7 +132,10 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
 - `reminder_pool` = `search_all(score_pool)` chained with the reminded-only search of every file, deduplicated by
   `(domain, id)`, then `total_cmp` on score (the same order `search_all` returns). Its two queries are not one snapshot
   (accepted, D6).
-- `hook::search_by_reminders(opened, search_text, raw, limit)` (new, `pub(crate)`, in `hook.rs` because that file owns
+- `hook::search_by_reminders(opened, search_text, fts_query, raw, limit)` (the caller passes the `fts_query: &str` it
+  already built, so a stopwords-only query, where `fts_query_from_text` returns `None`, is handled by the caller as
+  today (`main.rs:757-759`, `mcp.rs:362`: empty result, not an error), and each caller keeps its own error context,
+  e.g. the CLI's `invalid FTS5 query from --raw` (`main.rs:752-754`); `search_text` is only for `terms_from_text`) (new, `pub(crate)`, in `hook.rs` because that file owns
   `shared_weight` and the relevance constants): `reminder_pool(limit.saturating_mul(BOOST_POOL_FACTOR))` (saturating like the hook at `hook.rs:64`; the MCP `limit`
   is caller-supplied, `mcp.rs:266`), relevance filter with the
   D5 bar (no filter when `raw`, D5), `sort_by_reminders`, `truncate(limit)`. Used by CLI `--by-reminders` and MCP.
@@ -161,23 +164,30 @@ tests prints `0 passed` and must not count as done).
 | S1 | `src/store.rs`: `sort_by_reminders`; `search` gains the reminded-only mode and its callers (`search_all`, `search_ids`, four test calls) are updated; `REMINDED_POOL_CAP`; `reminder_pool`; unit tests below | D2, D3, D7, T6 | `cargo test store::` passes at least one test (grep above); each S1 mutation in Tests goes red |
 | S2 | `src/hook.rs`: pool via `reminder_pool`; `order_candidates` calls `sort_by_reminders`; rewrite the stale pool comment at `hook.rs:58-60`; change `hook.rs:701` test per D3; add the pool-cut test | D2, D3 | `cargo test hook::` passes at least one test; mutations red |
 | S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design); `src/mcp.rs:356`: `search_lessons` calls it; no repo boost | T1, T2, D4, D5 | `cargo test mcp::` and `cargo test hook::` each pass at least one test (the `query_weight` test lives in `hook::`); mutations red |
-| S4 | `src/main.rs`: `Search` gets `#[arg(long)] by_reminders: bool` (help: "Rank by how often the user had to remind the agent, then newest reminder; for agents"); `run_search` calls `hook::search_by_reminders` when set, else the unchanged `search_all` path. Bar and `--raw` skip per D5 | D1, D5, T3, T6 | `cargo test --test cli` passes at least one test; mutations red |
-| S5 | `skills/lessons/SKILL.md` line 14 (step 1 of "Before a task: search"): command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
+| S4 | `src/main.rs` (tests in `tests/cli.rs`): `Search` gets `#[arg(long)] by_reminders: bool` (help: "Rank by how often the user had to remind the agent, then newest reminder; for agents"); `run_search` calls `hook::search_by_reminders` when set, else the unchanged `search_all` path. Bar and `--raw` skip per D5 | D1, D5, T3, T6 | `cargo test --test cli` passes at least one test; mutations red |
+| S5 | `skills/lessons/SKILL.md` line 14 (and a new `skill_` test in `src/main.rs`, none exists today) (step 1 of "Before a task: search"): command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
 | S6 | `README.md` four sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 269 MCP row: ranked by reminder count (T1, D4); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3) | D1, D2, D3, D4, T1, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 and 269 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
 
-STEP LEDGER (a cold agent reads this first; update Status and Evidence in the same commit as the step; Evidence is
-the pasted output of that step's "Done when" command, with the commit hash):
+## STEP LEDGER
+
+A cold agent reads this first. Update Status and Evidence in the same commit as the step. Evidence is the pasted output
+of that step's "Done when" command plus the commit hash (the fingerprint). Expected numbers: S0 records the baseline
+passed count per test target; every later step's passed count is at least the previous step's.
 
 | Step | Status | Evidence | Read first | STOP if |
 |---|---|---|---|---|
-| S1 | pending | none | Design, Premises, `store.rs:407-466` | baseline `cargo test` is not green |
+| S0 | pending | none | this plan, `git status` | the working tree is dirty or the branch is not `feat/search-rank-reminders`; run `cargo test 2>&1 \| grep 'test result'`, paste it as Evidence, STOP if any target fails |
+| S1 | pending | none | Design, Premises, `store.rs:407-466` | S0 is not done |
 | S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
 | S3 | pending | none | S2 evidence, D5, `hook.rs:87-135`, `mcp.rs:344-365` | S2 is not done |
 | S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-766` | `search_by_reminders` does not exist in `hook.rs` |
 | S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
 | S6 | pending | none | S5 evidence, D8, README lines 76, 124, 269, 270 | any earlier step is not done, or a cited README line has moved |
+| S7 | pending | none | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
 
-Standing constraints for every step: edit only the files its row names; no non-0/1 literal outside a named `const`
+## Standing constraints
+
+Every step: edit only the files its row names (a row's tests live in the file the row names for them); no non-0/1 literal outside a named `const`
 (`tests/no_magic_numbers.rs`); no `git checkout` to restore a mutation (scratch copy plus `cmp`); push only on explicit
 permission from @me, by remote name, never forced.
 
@@ -209,7 +219,7 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | hook: `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
 | cli (`tests/cli.rs`): without the flag, a reminded lesson stays in text-score order and an out-of-limit one stays absent (`search --limit 1`) | T3, D1 | make `run_search` always call the reminder path |
 | cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag in `run_search` (`main.rs:750-757`, which computes `hits` once before branching on format at `main.rs:760-765`, so the JSON and text halves both go red) |
-| cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | add an id tiebreak to the `sort_by_reminders` comparator (same mutation as the isolated stable-tie row; here the fixture holds three lessons with equal `bypassed` and equal stamp, ids against score order, so it bites end to end) |
+| cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | add an id tiebreak to the `sort_by_reminders` comparator. The fixture holds three lessons with equal `bypassed` and equal stamp, distinct text scores, ids running against score order; the test asserts the ids come back in score order both times (that order assertion is the one this mutation turns red; the run-1-equals-run-2 comparison alone would stay green) |
 | cli: `--by-reminders --raw` runs (no filter, D5) and returns the reminded lesson first | D1, D5 | apply the filter to raw queries |
 | skill (`main.rs` tests, name starts `skill_`): `include_str!("../skills/lessons/SKILL.md")` contains `lessons search --by-reminders`; the path resolves from `src/main.rs` and the file is tracked | D1 | delete the flag from SKILL.md |
 
