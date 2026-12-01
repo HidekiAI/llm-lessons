@@ -1,9 +1,9 @@
 # PLAN 2026-11-19: rank search by reminders (issue #19)
 
 TL;DR: one shared ordering (`bypassed` desc, then `last_bypassed_at` desc, then text score) in `store.rs`, used by the
-hook, MCP `search_lessons` and a new CLI flag `--by-reminders`. A reminded lesson (bypassed >= 1) joins the candidate
-pool whatever its text rank, so it can no longer fall off the limit cut. Plain `lessons search` is unchanged; the shipped
-skill tells agents to pass the flag. Detail below.
+hook and a new CLI flag `--by-reminders`. A reminded lesson (bypassed >= 1) joins the candidate pool whatever its text
+rank, so it can no longer fall off the limit cut. Plain `lessons search` is unchanged; the shipped skill tells agents to
+pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked doc.
 
 ## TODO (resume here, in order)
 
@@ -23,11 +23,12 @@ fixed; scores and review history are in "Plan gate" in the detail doc.
 From issue #19 (title: "feat(mcp): rank search_lessons by the bypassed count, like the prompt hook") and its comment:
 
 - T1 "MCP search_lessons ranks by text score only. Give it the hook's relevance filter and order, so lessons agents keep
-  forgetting rank first."
+  forgetting rank first." (deferred to #33, D9)
 - T2 "search_lessons fetches a larger pool, applies the hook's relevance filter, then order_candidates, then cuts to limit."
+  (deferred to #33, D9)
 - T3 "CLI lessons search keeps pure score: a person searching by hand wants the best text match."
 - T4 "Should the MCP side also boost the current repo, like the hook does?" and "Should last_bypassed_at (#17) weigh in,
-  so a recent reminder ranks above an old one?" (open questions, answered by D3, D4)
+  so a recent reminder ranks above an old one?" (open questions, answered by D3; the MCP one by D4, deferred with D9)
 - T5 (comment) "Agents also call the CLI, and the hook reorders only inside its pool, so a much-reminded lesson can still fall
   off." Measured there: bypassed = 3, query "git push" is rank 7 (MCP limit 5 drops it, CLI shows it); query "tests pass"
   is rank 26 (MCP, CLI and the hook pool all drop it).
@@ -43,12 +44,12 @@ Decided with @me 2026-11-19 (ticket-supported; answers T4 to T6):
   candidate pool whatever its text rank; the others stay capped at `max_results x BOOST_POOL_FACTOR`.
 - D3 "Yes, newer first": at equal bypassed counts, the lesson with the later `last_bypassed_at` ranks first, then text score.
 - D4 "No" repo boost for MCP: MCP `search_lessons` ranks by bypassed, then `last_bypassed_at`, then text score; no
-  current-repo boost.
+  current-repo boost. Deferred to #33 with D9; kept here for that ticket.
 - D5 (@me 2026-11-19, answering Q1: T1/T2 say "the hook's filter", but T5's own "git push" has weight 2 and would return
-  nothing under a fixed bar of 4) "Bar capped by query size": the CLI flag and MCP use the bar
+  nothing under a fixed bar of 4) "Bar capped by query size": the CLI flag uses the bar
   `min(MIN_SHARED_WEIGHT, total weight of the query's terms)`, so a 2-word query needs both words; `--raw` skips the
-  filter (no terms to weigh; `--raw` is an existing `lessons search` flag, MEASURED `src/main.rs:90-92`, `raw: bool`,
-  and an existing MCP argument, `mcp.rs:217-225`). The total weight comes from a new function (see Design,
+  filter (no terms to weigh; `--raw` is an existing `lessons search` flag, MEASURED `src/main.rs:90-92`, `raw: bool`).
+  The total weight comes from a new function (see Design,
   `query_weight`, owned by S3). Long queries stay as strict as the hook, which keeps `MIN_SHARED_WEIGHT` unchanged.
 
 Decided with @me 2026-11-20 (gate iteration 2; design decisions, not ticket lines):
@@ -60,15 +61,21 @@ Decided with @me 2026-11-20 (gate iteration 2; design decisions, not ticket line
   4 lessons had `bypassed >= 1` on 2026-11-19 and 5 on 2026-11-20 (`lessons list --limit 1000 --format json | jq
   '[.[]|select(.bypassed>=1)]|length'`; the count depends on host and domains read), so the cap is 20 to 25 times the
   real set. Making it configurable is a follow-up (below), not part of #19.
-- D8 README/SKILL scope: only edits that document the three things #19 asks for (MCP ranks by reminder count; the hook
-  finds reminded lessons even when their text score is low; plain CLI search stays text-ranked and the new flag turns on
-  reminder ranking). Everything else moved to follow-ups.
+- D8 README/SKILL scope: only edits that document the two things this plan delivers for #19 (the hook finds reminded
+  lessons even when their text score is low; plain CLI search stays text-ranked and the new flag turns on reminder
+  ranking). The MCP README row moves to #33 with D9. Everything else moved to follow-ups.
+
+Decided with @me 2026-12-01 (after the gate):
+
+- D9 MCP half deferred to #33. #33 says it "Closes or narrows: #3, #4, and the MCP part of #19". T1, T2 and D4 move
+  there; `src/mcp.rs` is not touched by this plan. `search_by_reminders` is built for the CLI, and an MCP change can
+  call it later.
 
 Premises, tests, provenance and the gate history are in [the detail doc](PLAN-2026-11-19-search-rank-reminders-detail.md).
 
 ## Design
 
-One ordering, one pool, three callers.
+One ordering, one pool, two callers (hook and CLI flag).
 
 ```rust
 // store.rs (new, shared). Stable sort: equal keys keep the incoming score order.
@@ -93,16 +100,15 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
   `(domain, id)`, then `total_cmp` on score (the same order `search_all` returns). Its two queries are not one snapshot
   (accepted, D6).
 - `hook::search_by_reminders(opened, search_text, fts_query, raw, limit)`: new, `pub(crate)`, in `hook.rs` because
-  that file owns `shared_weight` and the relevance constants. Used by CLI `--by-reminders` and MCP. A move of the
-  relevance code to its own module is a follow-up, not this ticket.
+  that file owns `shared_weight` and the relevance constants. Used by CLI `--by-reminders`. A move of the relevance
+  code to its own module is a follow-up, not this ticket.
 - Caller contract: the caller passes the `fts_query: &str` it already built. A stopwords-only query, where
-  `fts_query_from_text` returns `None`, stays the caller's empty result, not an error (`main.rs:757`, `mcp.rs:363`).
-  Each caller keeps its own error context, e.g. the CLI's `invalid FTS5 query from --raw` (`main.rs:752-755`).
-  `search_text` is only for `terms_from_text`. In MCP the `raw` branch moves `arguments.query` (`mcp.rs:351`), so
-  borrow `&arguments.query` as `search_text` before that move, or clone it.
+  `fts_query_from_text` returns `None`, stays the caller's empty result, not an error (`main.rs:757`). The caller keeps
+  its own error context, e.g. the CLI's `invalid FTS5 query from --raw` (`main.rs:752-755`). `search_text` is only for
+  `terms_from_text`.
 - Steps inside it: `reminder_pool(limit.saturating_mul(BOOST_POOL_FACTOR))` (saturating like the hook at `hook.rs:64`;
-  the MCP `limit` is caller-supplied, `mcp.rs:266`), the relevance filter with the D5 bar (no filter when `raw`, D5),
-  `sort_by_reminders`, `truncate(limit)`.
+  `--limit` is user-supplied), the relevance filter with the D5 bar (no filter when `raw`, D5), `sort_by_reminders`,
+  `truncate(limit)`.
 - D5 bar function (new, owned by S3, private in `hook.rs` beside `shared_weight` at `hook.rs:114`):
   `query_weight(query_terms: &[String]) -> usize` sums the weight of each term of `query::terms_from_text(search_text)`
   (`query.rs:62`; the hook already calls it at `hook.rs:48`) with the rule `shared_weight` uses inline today
@@ -113,8 +119,8 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
 - Hook: `user_prompt_submit` swaps its `search_all` call (`hook.rs:61`) for `reminder_pool` (D2);
   `order_candidates`'s inner `fn_most_bypassed_first` (`hook.rs:178`) becomes `store::sort_by_reminders` (D3). Repo
   partition, filter and `take` unchanged.
-- Why not use `order_candidates` for MCP (T2 names it): it carries the repo boost, which D4 forbids for MCP.
-  The shared piece is the sort inside it, so hook and MCP cannot drift apart.
+- `search_by_reminders` does not use `order_candidates` (T2 names it): that carries the hook's repo boost, which D4
+  rules out for its later MCP caller (D9). The shared piece is the sort inside it, so hook and CLI cannot drift apart.
 
 ## Steps
 
@@ -127,10 +133,10 @@ tests prints `0 passed` and must not count as done).
 | S0 | none: record the baseline before any code | the "passed count never drops" check (STEP LEDGER) | `cargo test 2>&1 \| grep 'test result'` shows every target `ok`; pasted as Evidence |
 | S1 | `src/store.rs`: `sort_by_reminders`; `search` gains the reminded-only mode and its callers (`search_all`, `search_ids`, four test calls) are updated; `REMINDED_POOL_CAP`; `reminder_pool`; unit tests (Tests, detail doc) | D2, D3, D7, T6 | `cargo test store::` passes at least one test (grep above); each S1 mutation in Tests (detail doc) goes red |
 | S2 | `src/hook.rs`: pool via `reminder_pool`; `order_candidates` calls `sort_by_reminders`; rewrite the stale pool comment at `hook.rs:58-60`; change `hook.rs:701` test per D3; add the pool-cut test | D2, D3 | `cargo test hook::` passes at least one test; mutations red |
-| S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design); `src/mcp.rs:356`: `search_lessons` calls it; no repo boost | T1, T2, D4, D5 | `cargo test mcp::` and `cargo test hook::` each pass at least one test (the `query_weight` test lives in `hook::`); mutations red |
+| S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design) | D5 | `cargo test hook::` passes at least one test; mutations red |
 | S4 | `src/main.rs` (tests in `tests/cli.rs`): `Search` gets `#[arg(long)] by_reminders: bool` (help: "Rank by how often the user had to remind the agent, then newest reminder; for agents"); `run_search` calls `hook::search_by_reminders` when set, else the unchanged `search_all` path. Bar and `--raw` skip per D5 | D1, D5, T3, T6 | `cargo test --test cli` passes at least one test; mutations red |
 | S5 | `skills/lessons/SKILL.md` line 14, step 1 of "Before a task: search": the command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change. Add a `skill_` test in `src/main.rs` (none exists today) | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
-| S6 | `README.md` four sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 269 MCP row: ranked by reminder count (T1, D4); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3) | D1, D2, D3, D4, T1, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 and 269 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
+| S6 | `README.md` three sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3). The line 269 MCP row waits for #33 (D9) | D1, D2, D3, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
 | S7 | none: confirm every ledger row is done and `git status` is clean, run the self-review, then ask @me before pushing | the push rule (Standing constraints) | the self-review dev-score is at least 95 and the `refs/notes/self-review` note on the tip says `verdict=PUSH-READY` |
 
 ## STEP LEDGER
@@ -144,10 +150,10 @@ passed count per test target; every later step's passed count is at least the pr
 | S0 | pending | none | this plan, `git status` | the working tree is dirty or the branch is not `feat/search-rank-reminders`; run `cargo test 2>&1 \| grep 'test result'`, paste it as Evidence, STOP if any target fails |
 | S1 | pending | none | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
 | S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
-| S3 | pending | none | S2 evidence, D5, `hook.rs:87-135`, `mcp.rs:344-365` | S2 is not done |
+| S3 | pending | none | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
 | S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-766` | `search_by_reminders` does not exist in `hook.rs` |
 | S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
-| S6 | pending | none | S5 evidence, D8, README lines 76, 124, 269, 270 | any earlier step is not done, or a cited README line has moved |
+| S6 | pending | none | S5 evidence, D8, README lines 76, 124, 270 | any earlier step is not done, or a cited README line has moved |
 | S7 | pending | none | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
 
 ## Standing constraints
@@ -160,10 +166,12 @@ permission from @me, by remote name, never forced.
 
 - Move `shared_weight` and the relevance constants out of `hook.rs` into a shared module.
 - Update installed skills (`setup.sh` never overwrites `SKILL.md`), e.g. an update subcommand or a note in the README.
-  Until then an existing install gets the new flag only if its owner updates `SKILL.md`; the hook and MCP changes
-  apply at once.
+  Until then an existing install gets the new flag only if its owner updates `SKILL.md`; the hook change applies at
+  once.
 - Make the plain CLI flag the default later, if the owner wants (D1 says no for now).
+- #33: the MCP half of #19 (T1, T2, D4, the README line 269 row), per D9.
 - #34 session-start hook reusing `sort_by_reminders`.
+- #37 (include marked lessons on every search, outside the keyword match): a separate mechanism, not this ticket.
 - Make `REMINDED_POOL_CAP` (D7) configurable in the config file (`config.toml`; @me said yaml, the file is TOML).
-- README/SKILL edits that serve none of the three #19 items (D8): the agent-rules sample (README line 108, which still
+- README/SKILL edits that serve neither of the two #19 items (D8): the agent-rules sample (README line 108, which still
   tells agents plain `lessons search`), the setup text (README line 175) and the search-scope line (README line 196).

@@ -7,7 +7,7 @@ do; this file says why each claim holds and how each step is proven. Detail belo
 
 - MEASURED: hook ordering is `order_candidates` (`src/hook.rs:164-190`): partition by current repo, then
   `fn_most_bypassed_first` (`hook.rs:178`, `sort_by_key(Reverse(bypassed))`, stable so score order breaks ties) per group,
-  `take(max_results)`. Repo boost stays (D4 only removes it from MCP).
+  `take(max_results)`. The hook keeps its repo boost.
 - MEASURED: hook pool is `store::search_all(opened, fts, max_results.saturating_mul(BOOST_POOL_FACTOR))` then
   `shared_weight >= MIN_SHARED_WEIGHT` (`src/hook.rs:61-67`; `BOOST_POOL_FACTOR = 4`, `hook.rs:31`;
   `MIN_SHARED_WEIGHT = 4`, `hook.rs:87`; `shared_weight`, `hook.rs:114`; `user_prompt_submit`, `hook.rs:43`).
@@ -16,6 +16,7 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   `total_cmp` ascending (lower is better, `store.rs:463`), truncates to `limit` (`store.rs:464`).
 - MEASURED: MCP `search_lessons` (`src/mcp.rs:344-365`) calls `store::search_all(..., arguments.limit.unwrap_or(mcp_config.max_results))`
   with no ordering step; its schema has `query`, `limit`, `domains`, `raw` (`mcp.rs:217-225`; struct `mcp.rs:263-269`).
+  This plan leaves it unchanged (D9); it is the starting point for #33.
 - MEASURED: CLI `run_search` (`src/main.rs:730-766`) calls `store::search_all(&opened, fts_query, limit)`;
   `SEARCH_DEFAULT_LIMIT = 10` (`main.rs:24`); `Search` args at `main.rs:81-95`.
 - MEASURED: `Lesson` carries `bypassed: i64` and `last_bypassed_at: Option<String>` (`store.rs:46,48`; set by #12 and #17,
@@ -42,13 +43,11 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   re-run here. The tests use fixtures instead.
 - UNVERIFIED: whether `lessons search` JSON output under the flag breaks a consumer. `grep -rn search scripts/ skills/`
   finds the skill text and one call, `scripts/setup.sh:480` (text mode, `--limit 1`, output discarded); its other hits
-  are a comment and `default_search` test lines. The README mentions `lessons search` at
-  76 (human example), 108 (agent-rules sample), 175 (setup validation) and 196 (scope line); none consumes JSON.
+  are a comment and `default_search` test lines. The README mentions `lessons search` at 76 (human example), 108
+  (agent-rules sample), 175 (setup validation), 196 (scope line) and 270 (CLI row). No script consumes the JSON, but
+  README:108 has agents read it; the flag keeps the same `SearchHit` JSON shape, so only order and membership change.
 
 ## Tests
-
-Mutation runs: each mutation row is run per the Falsifiability bullet below (scratch copy, stderr compile-error check,
-`cmp` restore); no row restores with `git checkout`.
 
 In-source unit tests (the repo's pattern, `#[cfg(test)]`); the CLI and skill checks are integration/in-source in the
 files named. Fixed stamp strings (`EARLIER = "2026-01-01T00:00:00Z"`, `LATER = "2026-06-01T00:00:00Z"`) and named
@@ -65,11 +64,9 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | hook: lesson with bypassed 3 at score rank beyond `max_results x BOOST_POOL_FACTOR` and sharing 4 words with the prompt is printed | D2 | revert S2's pool to `search_all` |
 | hook: same lesson sharing too few words is NOT printed (filter still applies; extends `hook.rs:521`, MEASURED: `a_bypassed_lesson_that_fails_the_relevance_filter_is_still_not_printed` sets `bypassed = 9` on every lesson, sends the one-word prompt `perl`, asserts empty output; it is a one-word case, not 2) | D2 | skip the filter for `bypassed >= 1` |
 | hook: `hook.rs:701` updated and renamed, comment `hook.rs:702-703` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
-| hook: current-repo lesson still beats a higher count (`hook.rs:740`, unchanged) | D4 scope | drop the partition |
-| mcp: `search_lessons` returns a bypassed-3 lesson ranked below `limit` by score, first (extends `mcp.rs:644`); two reminded lessons with equal counts come back newest stamp first | T1, D3, D4 | call `search_all` (old path); drop the stamp key |
-| mcp: an unreminded lesson with a better score and a `context` naming the test process's current directory (built at runtime from `std::env::current_dir()`) never outranks a reminded one | D4 | pass `Some(&current_dir)` (the `Option<&Path>` parameter at `hook.rs:166`, from `std::env::current_dir()`) to `order_candidates` (the old path, which boosts); temporarily wire `search_by_reminders` to that private `hook.rs` function to try it |
-| mcp: weak match with count 9 sharing one word of a 4-word query is excluded (D5) | T2, D5 | skip the filter |
-| mcp: query "git push"-shaped (2 terms) still finds a reminded lesson sharing both (D5 bar) | T5, D5 | use fixed `MIN_SHARED_WEIGHT` as the bar |
+| hook: current-repo lesson still beats a higher count (`hook.rs:740`, unchanged) | hook behaviour kept (D2, D3 change only the pool and the sort) | drop the partition |
+| hook: `search_by_reminders` excludes a weak match with count 9 sharing one word of a 4-word query | D5 | skip the filter |
+| hook: `search_by_reminders` with a "git push"-shaped (2-term) query finds a reminded lesson sharing both | T5, D5 | use fixed `MIN_SHARED_WEIGHT` as the bar |
 | hook: `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
 | cli (`tests/cli.rs`): without the flag, a reminded lesson stays in text-score order and an out-of-limit one stays absent (`search --limit 1`) | T3, D1 | make `run_search` always call the reminder path |
 | cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag in `run_search` (`main.rs:749-758`, which computes `hits` once before branching on format at `main.rs:759-765`, so the JSON and text halves both go red) |
@@ -79,10 +76,8 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 
 Test classes (testing.md):
 
-- Race: not forced, by decision D6. A search is read-only SQL on separate connections; a concurrent `bump_bypassed` only
-  changes the count between two reads, and each file is read in one statement per query, so a hit is never half-updated.
-  The one cross-statement window (top-N query, then reminded query, inside `reminder_pool`) is accepted: the loser acts as
-  if it ran a second later, serially, and the result is still a valid ordering of rows that existed.
+- Race: not forced (D6). Each file is read in one statement per query, so a hit is never half-updated; the one
+  two-statement window inside `reminder_pool` is the one D6 accepts.
 - Back-to-back repeat: the same search twice returns the same list (a test in `tests/cli.rs` runs it twice and compares
   JSON ids). Repeat-after-refusal does NOT apply: search has no refusal path (it returns a list or a hard error), so
   there is no blocking condition to change between two runs. A bump between two runs is a separate ordering check, not
@@ -91,7 +86,7 @@ Test classes (testing.md):
   stable sort over score, which is deterministic for equal bm25 only if the incoming order is. Database-backed tests use
   distinct scores; the equal-score stable tie is tested on `sort_by_reminders` alone, over a hand-built `Vec<SearchHit>`
   with explicit scores (no bm25 involved), so no fixture has to force equal scores.
-- Layer: ordering and pool are unit (store, hook, mcp: no wire needed); flag wiring and skill text are the CLI layer
+- Layer: ordering and pool are unit (store, hook: no wire needed); flag wiring and skill text are the CLI layer
   (the real binary in `tests/cli.rs`). No E2E beyond that: the repo has none.
 - Falsifiability: every row above names its mutation; run each, and check stderr for compile errors first: a mutation
   that does not compile is a void experiment, not a red test. Classify with `grep 'error\[E'` on stderr, not `grep
@@ -112,30 +107,32 @@ Test classes (testing.md):
 - Lines changed and blame (all HidekiAI-WORK, all INHERITED, `git blame --date=short`, checked 2026-11-20):
   `hook.rs:53-75` `e8bed74` 2026-11-10, `e0b8bff` 2026-11-12, `8f1d9db` 2026-11-10 (one line), `96156b4` 2026-11-18;
   `hook.rs:164-190` `e8bed74` 2026-11-10, `96156b4` 2026-11-18; `hook.rs:701` `96156b4`;
-  `mcp.rs:344-365` `6190ca5` and `8f1d9db` 2026-11-10; `main.rs:730-766` `0f7c1f5` 2026-11-10, `main.rs:24` `497ce75` 2026-11-10;
+  `main.rs:730-766` `0f7c1f5` 2026-11-10, `main.rs:24` `497ce75` 2026-11-10;
   `store.rs:407-466` `0f7c1f5` 2026-11-10; `skills/lessons/SKILL.md:14` `8e7c99e` 2026-11-12 (later edits elsewhere in
   the file: `6b30a01`, `7aa0442`, `265a081` 2026-11-18); `README.md:76` `df8e60e` 2026-11-10, `README.md:124` `265a081`
-  2026-11-18, `README.md:269-270` `24126ee` 2026-11-18.
+  2026-11-18, `README.md:270` `24126ee` 2026-11-18.
 - Ticket history: #12 (bypassed counter and hook ranking, `cbc892e` to `96156b4`, last fix commit `7aa0442`), #17
   (`last_bypassed_at`, `f0ccf88` to `f966de6`, last fix commit `24126ee`;
   it said "Ranking does not use it yet: see #19"), #34 (session-start hook; says "#19 ranks by bypassed, but only
   among lessons that already matched"; out of scope here, it reuses `sort_by_reminders` later).
 - PRs: none. MEASURED 2026-11-20: `gh pr list -R HidekiAI/llm-lessons --state all --limit 50` printed nothing, so no PR
   review threads exist behind any changed line.
-- Searched: issue #19 and its comment, issues #12, #17, #34, `git log`/`git blame`, PR list (above). Not searched: chat
+- Related open issues: #33 ("Closes or narrows: #3, #4, and the MCP part of #19") takes the MCP half (D9); #37
+  (include marked lessons on every search, outside the keyword match) is a separate mechanism, out of scope.
+- Searched: issue #19 and its comment, issues #12, #17, #33, #34, #37, `git log`/`git blame`, PR list (above). Not searched: chat
   outside the ticket; commit-message-only discussion beyond the hashes above; the owner's live DB contents. This repo has
   no Jira or Confluence.
 
 ## Plan gate
 
-Gate outcome: plan gate iteration 3 scored 94/100 on 2026-11-20 (pass 90); @me accepted it ("close enough, I'll take
-94/100"). Its findings were fixed 2026-11-20 (branch log below). No code is written. @me 2026-11-19: "not coding today; just
-place all the docs in repos, I may continue working from home".
+Gate outcome: passed at iteration 3 (pass 90); its findings were fixed 2026-11-20 (branch log below). No code is
+written. @me 2026-11-19: "not coding today; just place all the docs in repos, I may continue working from home".
+The gate scored the plan before D9 (2026-12-01) moved the MCP half to #33; it was not re-gated after D9.
 
 - 2026-11-19 iteration 1: 84/100 (Traceability 31/35, Coverage 21/25, Minimality 12/15, Grounding 7/10, Provenance
   13/15; lost 16). No CRITICAL, no UNCOVERED cap. Q1 was open during scoring; now answered by D5.
 - 2026-11-20 iteration 2: 91/100 (Traceability 33/35, Coverage 22/25, Minimality 14/15, Grounding 9/10, Provenance 13/15).
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
-  Accepted by @me.
+  Accepted by @me ("close enough, I'll take 94/100").
 - After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
   the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
