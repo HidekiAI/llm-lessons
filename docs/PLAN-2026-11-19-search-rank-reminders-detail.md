@@ -15,7 +15,7 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   hidden by `superseded_by IS NULL`); `store::search_all` (`store.rs:453-466`) calls it per file, sorts by bm25
   `total_cmp` ascending (lower is better, `store.rs:463`), truncates to `limit` (`store.rs:464`).
 - MEASURED: MCP `search_lessons` (`src/mcp.rs:344-365`) calls `store::search_all(..., arguments.limit.unwrap_or(mcp_config.max_results))`
-  with no ordering step; its schema has `query`, `limit`, `domains`, `raw` (`mcp.rs:217-225`; struct `mcp.rs:262-268`).
+  with no ordering step; its schema has `query`, `limit`, `domains`, `raw` (`mcp.rs:217-225`; struct `mcp.rs:263-269`).
 - MEASURED: CLI `run_search` (`src/main.rs:730-766`) calls `store::search_all(&opened, fts_query, limit)`;
   `SEARCH_DEFAULT_LIMIT = 10` (`main.rs:24`); `Search` args at `main.rs:81-95`.
 - MEASURED: `Lesson` carries `bypassed: i64` and `last_bypassed_at: Option<String>` (`store.rs:46,48`; set by #12 and #17,
@@ -42,8 +42,8 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   re-run here. The tests use fixtures instead.
 - UNVERIFIED: whether `lessons search` JSON output under the flag breaks a consumer. `grep -rn search scripts/ skills/`
   finds the skill text and one call, `scripts/setup.sh:480` (text mode, `--limit 1`, output discarded); its other hits
-  are a comment and `default_search` test lines. The README shows `lessons search` only as human-run examples
-  (lines 76, 108, 175, 196). No JSON consumer.
+  are a comment and `default_search` test lines. The README mentions `lessons search` at
+  76 (human example), 108 (agent-rules sample), 175 (setup validation) and 196 (scope line); none consumes JSON.
 
 ## Tests
 
@@ -129,11 +129,7 @@ Test classes (testing.md):
 ## Plan gate
 
 Gate outcome: plan gate iteration 3 scored 94/100 on 2026-11-20 (pass 90); @me accepted it ("close enough, I'll take
-94/100"). The iteration-3 findings and the self-review items were handled in one editing pass 2026-11-20: mutation
-restore via scratch copy plus `cmp` (never `git checkout`), tie fixture stated, `--raw` labelled an existing flag
-(MEASURED `main.rs:90-92`), compile-error check cited with its lesson, `query_weight` named and owned by S3 with an
-identifier-weight test, README ordering sentence and the stale `hook.rs:58-60` comment assigned (S6, S2), D7 count
-dated, T4 quoted exactly, non-executable mutations removed. No code is written. @me 2026-11-19: "not coding today; just
+94/100"). Its findings were fixed 2026-11-20 (branch log below). No code is written. @me 2026-11-19: "not coding today; just
 place all the docs in repos, I may continue working from home".
 
 - 2026-11-19 iteration 1: 84/100 (Traceability 31/35, Coverage 21/25, Minimality 12/15, Grounding 7/10, Provenance
