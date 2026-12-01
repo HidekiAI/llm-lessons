@@ -12,7 +12,7 @@ Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. Gate
 "Plan gate" in the detail doc). Scores are listed there.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
-2. DONE 2026-11-20: iteration-2 to-do applied (see "Plan gate", detail doc).
+2. DONE 2026-11-20: iteration-2 findings applied (scores in "Plan gate", detail doc).
 3. DONE 2026-11-20: `plan-ticket-gate` iteration 3 passed at 94/100, accepted by @me; its findings handled (see "Plan gate", detail doc).
 4. PENDING: record each gate finding (gate iterations 1 to 3 and the self-review) as its own issue (closed, with how it
    was fixed). The plan itself is committed.

@@ -40,8 +40,9 @@ do; this file says why each claim holds and how each step is proven. Detail belo
 - MEASURED: `gh pr list --repo HidekiAI/llm-lessons --state all` is empty (see Provenance).
 - UNVERIFIED: that the T5 ranks (7 and 26) still hold on the owner's live DBs; they are the ticket's numbers, not
   re-run here. The tests use fixtures instead.
-- UNVERIFIED: whether `lessons search` JSON output under the flag breaks a consumer; none found by
-  `grep -n "search" scripts/ skills/` (only the skill text and README mention it).
+- UNVERIFIED: whether `lessons search` JSON output under the flag breaks a consumer. `grep -rn search scripts/ skills/`
+  finds the skill text and one call, `scripts/setup.sh:480` (text mode, `--limit 1`, output discarded); its other hits
+  are a comment and `default_search` test lines. The README mentions search only in prose. No JSON consumer.
 
 ## Tests
 
@@ -139,23 +140,5 @@ place all the docs in repos, I may continue working from home".
 - 2026-11-20 iteration 2: 91/100 (Traceability 33/35, Coverage 22/25, Minimality 14/15, Grounding 9/10, Provenance 13/15).
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
   Accepted by @me.
-- After the gate: four independent re-reviews, with their findings fixed in `7f53dc0`, `5047526` (adds the step ledger),
-  `fe685f9` and `9e5e711`. A fifth on 2026-12-01 scored 92/100 (pre-push bar 95). Its findings were S0/S7 missing from
-  Steps, the plan's length, this stale status, a garbled S5 cell, off-by-one `main.rs` lines, and the `order_candidates`
-  argument type. They were fixed in `b84fccf`, which also split the evidence into the detail doc. A sixth on
-  2026-12-01 scored 94/100. Its findings were a wrong `mcp.rs` line, "S1-S6 are the code steps", this section's
-  "Current step" label, the unnamed fix commit, and one overlong Design bullet. They were fixed in the commit after
-  `b84fccf`.
-
-Iteration-2 to-do, all APPLIED 2026-11-20:
-
-- Line refs fixed and re-checked against the source (`BOOST_POOL_FACTOR` `hook.rs:31`, `MIN_SHARED_WEIGHT` `hook.rs:87`,
-  `mcp.rs:644`, `store.rs:46,48`; the old `hook.rs:666-667` was a test fixture, replaced).
-- D5 cited where the bar and the `--raw` skip are used (Design, S3, S4, tests); README scope cut to four sites, each tied
-  to a ticket line (S6, D8); the rest moved to follow-ups.
-- Vacuous MCP "no repo boost" test replaced (mutation: call `order_candidates` with the current directory).
-- Every "Done when" asserts a nonzero passed count; full `cargo test` before each commit (S-steps header).
-- Repeat-after-refusal stated as not applicable (Test classes).
-- Race inside `reminder_pool`: accepted, D6. Reminded-only query bounded: D7 (cap 100, measured 4 to 5).
-- S5 skill test: `include_str!` path checked from `src/main.rs`; Provenance blame extended (`8f1d9db`, README, SKILL.md).
-- After the plan passes: record each gate finding as its own issue (the `plan-ticket-gate` Persist rule), see TODO step 4 of the plan.
+- After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
+  the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
