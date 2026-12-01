@@ -403,13 +403,24 @@ pub struct SearchHit {
     pub lesson: Lesson,
 }
 
-/// The best `limit` live lessons of one file for an FTS5 `fts_query`, best first.
+/// How many reminded lessons (`bypassed >= 1`) one file adds to a reminder pool. Far above the real set (a handful),
+/// so it only bounds a runaway file; making it configurable is a follow-up.
+pub const REMINDED_POOL_CAP: usize = 100;
+
+/// The best `limit` live lessons of one file for an FTS5 `fts_query`, best first; with `only_reminded`, only the
+/// lessons the user had to remind the agent of at least once.
 pub fn search(
     conn: &Connection,
     domain: Domain,
     fts_query: &str,
     limit: usize,
+    only_reminded: bool,
 ) -> Result<Vec<SearchHit>> {
+    // A literal clause, not a bound parameter, so the bind order (?1 query, ?2 limit) stays the same in both modes.
+    let reminded_clause: &str = match only_reminded {
+        true => " AND l.bypassed >= 1",
+        false => "",
+    };
     // Both tables have columns named title, problem, ...; qualify and alias each, so the join is
     // unambiguous and `lesson_from_row` still reads them by their plain names.
     let qualified_columns: String = LESSON_SELECT_COLUMNS
@@ -425,7 +436,7 @@ pub fn search(
     let mut mut_statement = conn.prepare(&format!(
         "SELECT {qualified_columns}, bm25(lesson_fts, {bm25_weights}) AS score \
          FROM lesson_fts JOIN lesson l ON l.seq = lesson_fts.rowid \
-         WHERE lesson_fts MATCH ?1 AND l.superseded_by IS NULL \
+         WHERE lesson_fts MATCH ?1 AND l.superseded_by IS NULL{reminded_clause} \
          ORDER BY score LIMIT ?2"
     ))?;
     let hits: Vec<SearchHit> = mut_statement
@@ -441,7 +452,7 @@ pub fn search(
         )?
         .collect::<rusqlite::Result<Vec<SearchHit>>>()?;
     journal!(
-        "search {}: {} hit(s) for {fts_query}",
+        "search {}: {} hit(s) for {fts_query}, only_reminded {only_reminded}",
         domain.as_str(),
         hits.len()
     );
@@ -457,12 +468,66 @@ pub fn search_all(
 ) -> Result<Vec<SearchHit>> {
     let per_file: Vec<Vec<SearchHit>> = opened
         .iter()
-        .map(|(domain, conn)| search(conn, *domain, fts_query, limit))
+        .map(|(domain, conn)| search(conn, *domain, fts_query, limit, false))
         .collect::<Result<Vec<Vec<SearchHit>>>>()?;
     let mut mut_best: Vec<SearchHit> = per_file.into_iter().flatten().collect();
     mut_best.sort_by(|left_hit, right_hit| left_hit.score.total_cmp(&right_hit.score));
     mut_best.truncate(limit);
     Ok(mut_best)
+}
+
+/// Orders hits by how often the user had to remind the agent of each (`bypassed`, most first), then by the newest
+/// reminder (`last_bypassed_at`, never-stamped last). The sort is stable, so equal keys keep the incoming score order.
+pub fn sort_by_reminders(mut_hits: &mut [SearchHit]) {
+    mut_hits.sort_by(|left_hit, right_hit| {
+        right_hit
+            .lesson
+            .bypassed
+            .cmp(&left_hit.lesson.bypassed)
+            .then_with(|| {
+                right_hit
+                    .lesson
+                    .last_bypassed_at
+                    .cmp(&left_hit.lesson.last_bypassed_at) // None < Some, so reversed it sorts last
+            })
+    });
+}
+
+/// The best `score_pool` hits by score, plus up to `REMINDED_POOL_CAP` matching reminded lessons per file whatever
+/// their score, each lesson once, in score order. A reminded lesson thus cannot fall below the pool cut. The two
+/// queries are not one snapshot: a bump between them shows as if it happened just before or after the search.
+pub fn reminder_pool(
+    opened: &[(Domain, Connection)],
+    fts_query: &str,
+    score_pool: usize,
+) -> Result<Vec<SearchHit>> {
+    let top_hits: Vec<SearchHit> = search_all(opened, fts_query, score_pool)?;
+    let reminded_hits: Vec<SearchHit> = opened
+        .iter()
+        .map(|(domain, conn)| search(conn, *domain, fts_query, REMINDED_POOL_CAP, true))
+        .collect::<Result<Vec<Vec<SearchHit>>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    // Keyed by file and id: a lesson half-moved by a crash lives in two files, and each copy is its own hit.
+    let top_keys: BTreeSet<(&'static str, String)> = top_hits
+        .iter()
+        .map(|hit| (hit.domain, hit.lesson.id.clone()))
+        .collect();
+    let mut mut_pool: Vec<SearchHit> = top_hits
+        .into_iter()
+        .chain(
+            reminded_hits
+                .into_iter()
+                .filter(|hit| !top_keys.contains(&(hit.domain, hit.lesson.id.clone()))),
+        )
+        .collect();
+    mut_pool.sort_by(|left_hit, right_hit| left_hit.score.total_cmp(&right_hit.score));
+    journal!(
+        "reminder pool: {} hit(s), score pool {score_pool}",
+        mut_pool.len()
+    );
+    Ok(mut_pool)
 }
 
 /// The newest `limit` lessons of one file, optionally only those carrying `tag` as a whole tag.
@@ -965,11 +1030,17 @@ mod tests {
     }
 
     fn search_ids(conn: &Connection, fts_query: &str) -> Vec<String> {
-        search(conn, Domain::Shared, fts_query, LIMIT_ABOVE_ROW_COUNT)
-            .unwrap()
-            .into_iter()
-            .map(|hit| hit.lesson.id)
-            .collect()
+        search(
+            conn,
+            Domain::Shared,
+            fts_query,
+            LIMIT_ABOVE_ROW_COUNT,
+            false,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.lesson.id)
+        .collect()
     }
 
     #[test]
@@ -1071,6 +1142,155 @@ mod tests {
         );
     }
 
+    const FEW_REMINDERS: i64 = 1;
+    const MORE_REMINDERS: i64 = 3;
+    const EARLIER: &str = "2026-01-01T00:00:00Z";
+    const LATER: &str = "2026-06-01T00:00:00Z";
+
+    /// Hand-built hits in score order (best first, as `search_all` returns them), one per `(id, bypassed, stamp)`.
+    fn hits_in_score_order(lesson_specs: &[(&str, i64, Option<&str>)]) -> Vec<SearchHit> {
+        lesson_specs
+            .iter()
+            .enumerate()
+            .map(
+                |(score_rank, (lesson_id, bypassed_count, stamp))| SearchHit {
+                    domain: "shared",
+                    score: score_rank as f64, // lower ranks higher, so the listing order is the score order
+                    lesson: Lesson {
+                        id: lesson_id.to_string(),
+                        created_at: EARLIER.into(),
+                        updated_at: EARLIER.into(),
+                        title: "linker error".into(),
+                        context: None,
+                        problem: "cargo build failed".into(),
+                        root_cause: None,
+                        resolution: None,
+                        failed_tries: None,
+                        tags: None,
+                        env_versions: None,
+                        superseded_by: None,
+                        hits: 0,
+                        bypassed: *bypassed_count,
+                        last_bypassed_at: stamp.map(str::to_string),
+                    },
+                },
+            )
+            .collect()
+    }
+
+    fn sorted_ids(mut mut_hits: Vec<SearchHit>) -> Vec<String> {
+        sort_by_reminders(&mut mut_hits);
+        mut_hits.into_iter().map(|hit| hit.lesson.id).collect()
+    }
+
+    #[test]
+    fn sort_by_reminders_puts_the_most_reminded_first_whatever_the_score() {
+        let hits: Vec<SearchHit> = hits_in_score_order(&[
+            ("never", 0, None),
+            ("once", FEW_REMINDERS, Some(EARLIER)),
+            ("often", MORE_REMINDERS, Some(EARLIER)),
+        ]);
+        assert_eq!(sorted_ids(hits), ["often", "once", "never"]);
+    }
+
+    #[test]
+    fn sort_by_reminders_breaks_a_count_tie_by_the_newest_reminder_then_unstamped_last() {
+        let hits: Vec<SearchHit> = hits_in_score_order(&[
+            ("unstamped", FEW_REMINDERS, None),
+            ("earlier", FEW_REMINDERS, Some(EARLIER)),
+            ("later", FEW_REMINDERS, Some(LATER)),
+        ]);
+        assert_eq!(sorted_ids(hits), ["later", "earlier", "unstamped"]);
+    }
+
+    #[test]
+    fn sort_by_reminders_keeps_score_order_when_count_and_stamp_tie() {
+        // Ids run against the score order, so a comparator that breaks ties by id reorders them.
+        let hits: Vec<SearchHit> = hits_in_score_order(&[
+            ("03", FEW_REMINDERS, Some(EARLIER)),
+            ("02", FEW_REMINDERS, Some(EARLIER)),
+            ("01", FEW_REMINDERS, Some(EARLIER)),
+        ]);
+        assert_eq!(sorted_ids(hits), ["03", "02", "01"]);
+    }
+
+    /// Three lessons matching `"linker"` at distinct strengths (title, tags, problem: best to worst), plus one
+    /// that does not match, so the term is not in every document (bm25 flattens such terms). Ids best first.
+    fn three_linker_lessons(conn: &Connection) -> Vec<String> {
+        let fn_insert = |title: &str, problem: &str, tags: Option<&str>| {
+            insert(
+                conn,
+                &NewLesson {
+                    title: title.into(),
+                    problem: problem.into(),
+                    tags: tags.map(str::to_string),
+                    ..NewLesson::default()
+                },
+            )
+            .unwrap()
+        };
+        let matching_ids: Vec<String> = vec![
+            fn_insert("linker error", "build broke", None),
+            fn_insert("other", "it broke", Some("linker")),
+            fn_insert("another", "linker broke once", None),
+        ];
+        fn_insert("unrelated", "printer jam", None);
+        matching_ids
+    }
+
+    fn pool_ids(conn: Connection, score_pool: usize) -> Vec<String> {
+        reminder_pool(&[(Domain::Shared, conn)], "\"linker\"", score_pool)
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.lesson.id)
+            .collect()
+    }
+
+    #[test]
+    fn reminder_pool_adds_a_reminded_lesson_below_the_score_cut() {
+        const ONE_BY_SCORE: usize = 1;
+        let (_temp_dir, conn) = temp_conn();
+        let matching_ids: Vec<String> = three_linker_lessons(&conn);
+        let (best_id, worst_id) = (&matching_ids[0], &matching_ids[matching_ids.len() - 1]);
+        bump_bypassed(&conn, worst_id).unwrap();
+        assert_eq!(
+            pool_ids(conn, ONE_BY_SCORE),
+            [best_id.clone(), worst_id.clone()]
+        );
+    }
+
+    #[test]
+    fn reminder_pool_lists_a_reminded_lesson_in_the_score_cut_once() {
+        const ONE_BY_SCORE: usize = 1;
+        let (_temp_dir, conn) = temp_conn();
+        let matching_ids: Vec<String> = three_linker_lessons(&conn);
+        bump_bypassed(&conn, &matching_ids[0]).unwrap();
+        assert_eq!(pool_ids(conn, ONE_BY_SCORE), [matching_ids[0].clone()]);
+    }
+
+    #[test]
+    fn reminder_pool_skips_a_retired_reminded_lesson() {
+        const ONE_BY_SCORE: usize = 1;
+        let (_temp_dir, conn) = temp_conn();
+        let matching_ids: Vec<String> = three_linker_lessons(&conn);
+        let worst_id: &String = &matching_ids[matching_ids.len() - 1];
+        bump_bypassed(&conn, worst_id).unwrap();
+        retire(&conn, worst_id, "01NEWER").unwrap();
+        assert_eq!(pool_ids(conn, ONE_BY_SCORE), [matching_ids[0].clone()]);
+    }
+
+    #[test]
+    fn reminder_pool_adds_at_most_the_cap_of_reminded_lessons_per_file() {
+        const NONE_BY_SCORE: usize = 0;
+        let (_temp_dir, conn) = temp_conn();
+        (0..=REMINDED_POOL_CAP).for_each(|_lesson_index| {
+            insert(&conn, &minimal_lesson()).unwrap();
+        });
+        conn.execute("UPDATE lesson SET bypassed = ?1", [FEW_REMINDERS])
+            .unwrap();
+        assert_eq!(pool_ids(conn, NONE_BY_SCORE).len(), REMINDED_POOL_CAP);
+    }
+
     fn work_and_shared() -> (tempfile::TempDir, Connection, Connection) {
         let temp_dir = tempfile::tempdir().expect("temp dir");
         let work_conn: Connection =
@@ -1099,7 +1319,8 @@ mod tests {
                 &shared_conn,
                 Domain::Shared,
                 "\"linker\"",
-                LIMIT_ABOVE_ROW_COUNT
+                LIMIT_ABOVE_ROW_COUNT,
+                false
             )
             .unwrap()
             .len(),
@@ -1110,7 +1331,8 @@ mod tests {
                 &work_conn,
                 Domain::Work,
                 "\"linker\"",
-                LIMIT_ABOVE_ROW_COUNT
+                LIMIT_ABOVE_ROW_COUNT,
+                false
             )
             .unwrap()
             .is_empty()
@@ -1149,7 +1371,8 @@ mod tests {
                 &shared_conn,
                 Domain::Shared,
                 "\"crash\"",
-                LIMIT_ABOVE_ROW_COUNT
+                LIMIT_ABOVE_ROW_COUNT,
+                false
             )
             .unwrap()
             .len(),
@@ -1161,7 +1384,8 @@ mod tests {
                 &shared_conn,
                 Domain::Shared,
                 "\"linker\"",
-                LIMIT_ABOVE_ROW_COUNT
+                LIMIT_ABOVE_ROW_COUNT,
+                false
             )
             .unwrap()
             .is_empty(),
