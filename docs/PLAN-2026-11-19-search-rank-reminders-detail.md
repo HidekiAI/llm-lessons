@@ -17,7 +17,7 @@ do; this file says why each claim holds and how each step is proven. Detail belo
 - MEASURED: MCP `search_lessons` (`src/mcp.rs:344-365`) calls `store::search_all(..., arguments.limit.unwrap_or(mcp_config.max_results))`
   with no ordering step; its schema has `query`, `limit`, `domains`, `raw` (`mcp.rs:217-225`; struct `mcp.rs:263-269`).
   This plan leaves it unchanged (D9); it is the starting point for #33.
-- MEASURED: CLI `run_search` (`src/main.rs:730-766`) calls `store::search_all(&opened, fts_query, limit)`;
+- MEASURED: CLI `run_search` (`src/main.rs:730-767`) calls `store::search_all(&opened, fts_query, limit)`;
   `SEARCH_DEFAULT_LIMIT = 10` (`main.rs:24`); `Search` args at `main.rs:81-95`.
 - MEASURED: `Lesson` carries `bypassed: i64` and `last_bypassed_at: Option<String>` (`store.rs:46,48`; set by #12 and #17,
   shipped). The stamp is fixed-width UTC ISO text, so text order is time order (`docs/PLAN-2026-11-18-last-bypassed-at.md`,
@@ -107,7 +107,7 @@ Test classes (testing.md):
 - Lines changed and blame (all HidekiAI-WORK, all INHERITED, `git blame --date=short`, checked 2026-11-20):
   `hook.rs:53-75` `e8bed74` 2026-11-10, `e0b8bff` 2026-11-12, `8f1d9db` 2026-11-10 (one line), `96156b4` 2026-11-18;
   `hook.rs:164-190` `e8bed74` 2026-11-10, `96156b4` 2026-11-18; `hook.rs:701` `96156b4`;
-  `main.rs:730-766` `0f7c1f5` 2026-11-10, `main.rs:24` `497ce75` 2026-11-10;
+  `main.rs:730-767` `0f7c1f5` 2026-11-10, `main.rs:24` `497ce75` 2026-11-10;
   `store.rs:407-466` `0f7c1f5` 2026-11-10; `skills/lessons/SKILL.md:14` `8e7c99e` 2026-11-12 (later edits elsewhere in
   the file: `6b30a01`, `7aa0442`, `265a081` 2026-11-18); `README.md:76` `df8e60e` 2026-11-10, `README.md:124` `265a081`
   2026-11-18, `README.md:270` `24126ee` 2026-11-18.

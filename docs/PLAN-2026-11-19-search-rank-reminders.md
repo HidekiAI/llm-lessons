@@ -151,7 +151,7 @@ passed count per test target; every later step's passed count is at least the pr
 | S1 | pending | none | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
 | S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
 | S3 | pending | none | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
-| S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-766` | `search_by_reminders` does not exist in `hook.rs` |
+| S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-767` | `search_by_reminders` does not exist in `hook.rs` |
 | S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
 | S6 | pending | none | S5 evidence, D8, README lines 76, 124, 270 | any earlier step is not done, or a cited README line has moved |
 | S7 | pending | none | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
