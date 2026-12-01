@@ -8,7 +8,7 @@ pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked
 ## TODO (resume here, in order)
 
 Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
-D9 at 91/100; scores, open refinements and review history are in "Plan gate" in the detail doc.
+D9 at 91/100; scores, the D10 answers and review history are in "Plan gate" in the detail doc.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
 2. PENDING: record each gate finding (gate iterations 1 to 4 and the self-review) as its own issue (closed, with how it
