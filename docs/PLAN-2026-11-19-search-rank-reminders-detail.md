@@ -110,7 +110,7 @@ Test classes (testing.md):
   `main.rs:730-767` `0f7c1f5` 2026-11-10, `main.rs:24` `497ce75` 2026-11-10;
   `store.rs:407-466` `0f7c1f5` 2026-11-10; `skills/lessons/SKILL.md:14` `8e7c99e` 2026-11-12 (later edits elsewhere in
   the file: `6b30a01`, `7aa0442`, `265a081` 2026-11-18); `README.md:76` `df8e60e` 2026-11-10, `README.md:124` `265a081`
-  2026-11-18, `README.md:270` `24126ee` 2026-11-18.
+  2026-11-18, `README.md:270` `24126ee` 2026-11-18 (blame-time line numbers; that README row is line 319 on trunk now).
 - Ticket history: #12 (bypassed counter and hook ranking, `cbc892e` to `96156b4`, last fix commit `7aa0442`), #17
   (`last_bypassed_at`, `f0ccf88` to `f966de6`, last fix commit `24126ee`;
   it said "Ranking does not use it yet: see #19"), #34 (session-start hook; says "#19 ranks by bypassed, but only
@@ -134,7 +134,7 @@ Re-gated after D9 (2026-12-01, MCP half moved to #33): iteration 4 passed (below
 - 2026-11-20 iteration 2: 91/100 (Traceability 33/35, Coverage 22/25, Minimality 14/15, Grounding 9/10, Provenance 13/15).
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
   Accepted by @me ("close enough, I'll take 94/100").
-- 2026-12-01 iteration 4 (re-gate after D9, on `27ca562`): 91/100 (Traceability 33/35, Coverage 22/25, Minimality
+- 2026-12-01 iteration 4 (re-gate after D9, on pre-rebase `27ca562`, now `fada196` on trunk): 91/100 (Traceability 33/35, Coverage 22/25, Minimality
   13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. All four refinements were answered by D10:
   #19 closes after #33, the `only_reminded: bool` flag stays, README:108 stays a follow-up (D8), and the S2/S3
   "Done when" name the new tests.
