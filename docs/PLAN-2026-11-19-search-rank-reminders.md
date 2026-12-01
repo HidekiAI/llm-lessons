@@ -7,7 +7,7 @@ pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked
 
 ## TODO (resume here, in order)
 
-Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
+Status 2026-12-01: S0-S6 done (code, skill, README); S7 (self-review, push) in progress. Gate findings were not filed as issues: @me 2026-12-01 "skip the issues". Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
 D9 at 91/100; scores, the D10 answers and review history are in "Plan gate" in the detail doc.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
@@ -150,13 +150,13 @@ passed count per test target; every later step's passed count is at least the pr
 
 | Step | Status | Evidence | Read first | STOP if |
 |---|---|---|---|---|
-| S0 | pending | none | this plan, `git status` | the working tree is dirty or the branch is not `feat/search-rank-reminders`; run `cargo test 2>&1 \| grep 'test result'`, paste it as Evidence, STOP if any target fails |
-| S1 | pending | none | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
-| S2 | pending | none | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
-| S3 | pending | none | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
-| S4 | pending | none | S3 evidence, `main.rs:81-95`, `main.rs:730-767` | `search_by_reminders` does not exist in `hook.rs` |
-| S5 | pending | none | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
-| S6 | pending | none | S5 evidence, D8, README lines 76, 124, 270 | any earlier step is not done, or a cited README line has moved |
+| S0 | done | baseline `test result: ok`: 282, 37, 2, 2, 5 passed | this plan, `git status` | the working tree is dirty or the branch is not `feat/search-rank-reminders`; run `cargo test 2>&1 \| grep 'test result'`, paste it as Evidence, STOP if any target fails |
+| S1 | done | `e33aad1`; `cargo test store::` 40 passed; 11 mutations red | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
+| S2 | done | `9236b37`; both named tests `ok. 1 passed`; 4 mutations red | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
+| S3 | done | `d4c7cf5`; the three named tests `ok. 1 passed`; 3 mutations red (the sort mutation is caught in S4) | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
+| S4 | done | `d33e5e4`; `cargo test --test cli` 41 passed; 5 mutations red | S3 evidence, `main.rs:81-95`, `main.rs:730-767` | `search_by_reminders` does not exist in `hook.rs` |
+| S5 | done | `bdf48fb`; `cargo test skill_` 1 passed; mutation red | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
+| S6 | done | `c50ae07`; `--by-reminders` at README 76 and 270, `newest reminder` count 2 | S5 evidence, D8, README lines 76, 124, 270 | any earlier step is not done, or a cited README line has moved |
 | S7 | pending | none | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
 
 ## Standing constraints
