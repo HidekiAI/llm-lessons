@@ -131,14 +131,50 @@ fn shared_weight(hit: &SearchHit, prompt_terms: &[String]) -> usize {
     prompt_terms
         .iter()
         .filter(|term| contains_whole_term(&lesson_text, term))
-        .map(|term| {
-            if query::is_identifier_like(term) {
-                IDENTIFIER_TERM_WEIGHT
-            } else {
-                ORDINARY_TERM_WEIGHT
-            }
-        })
+        .map(|term| fn_term_weight(term))
         .sum()
+}
+
+/// What one shared term counts toward `MIN_SHARED_WEIGHT`. One rule for `shared_weight` and `query_weight`, so the
+/// bar a query can reach and the weight a lesson earns cannot drift apart.
+fn fn_term_weight(term: &str) -> usize {
+    match query::is_identifier_like(term) {
+        true => IDENTIFIER_TERM_WEIGHT,
+        false => ORDINARY_TERM_WEIGHT,
+    }
+}
+
+/// The most a lesson can share with a query: the summed weight of all its terms.
+fn query_weight(query_terms: &[String]) -> usize {
+    query_terms.iter().map(|term| fn_term_weight(term)).sum()
+}
+
+/// `lessons search --by-reminders`: the reminder pool, kept to the lessons that share enough with the query, ordered
+/// by reminders, cut to `limit`. The bar is the hook's, lowered to the query's own weight, so a two-word query needs
+/// both words rather than being impossible. `raw` skips the filter: an FTS5 expression has no plain words to weigh.
+/// No current-repo boost: a search is not tied to a working directory. The caller builds `fts_query` and keeps its
+/// own error context.
+pub(crate) fn search_by_reminders(
+    opened: &[(Domain, Connection)],
+    search_text: &str,
+    fts_query: &str,
+    raw: bool,
+    limit: usize,
+) -> Result<Vec<SearchHit>> {
+    let query_terms: Vec<String> = query::terms_from_text(search_text);
+    let required_weight: usize = MIN_SHARED_WEIGHT.min(query_weight(&query_terms));
+    let mut mut_hits: Vec<SearchHit> =
+        store::reminder_pool(opened, fts_query, limit.saturating_mul(BOOST_POOL_FACTOR))? // --limit is user input
+            .into_iter()
+            .filter(|hit| raw || shared_weight(hit, &query_terms) >= required_weight)
+            .collect();
+    store::sort_by_reminders(&mut mut_hits);
+    mut_hits.truncate(limit);
+    journal!(
+        "search by reminders: {} hit(s), bar {required_weight}, raw {raw}",
+        mut_hits.len()
+    );
+    Ok(mut_hits)
 }
 
 /// Opens each existing file of `domains`, skipping one that fails to open (corrupt, locked, no
@@ -811,6 +847,96 @@ mod tests {
                 "never reminded here",
                 "often reminded elsewhere"
             ]
+        );
+    }
+
+    /// A shared.db holding `(title, problem, bypassed)` lessons plus a few unrelated ones (so no query word is in
+    /// every lesson), opened the way the CLI opens it.
+    fn opened_shared(
+        lesson_specs: &[(&str, &str, i64)],
+    ) -> (tempfile::TempDir, Vec<(Domain, Connection)>) {
+        const UNRELATED_LESSONS: usize = 3;
+        let temp_dir = tempfile::tempdir().unwrap();
+        let conn = open(&Domain::Shared.file_path(temp_dir.path()), OpenMode::Create).unwrap();
+        let fn_insert = |title: &str, problem: &str, bypassed_count: i64| {
+            let lesson_id: String = insert(
+                &conn,
+                &NewLesson {
+                    title: title.into(),
+                    problem: problem.into(),
+                    ..NewLesson::default()
+                },
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE lesson SET bypassed = ?1 WHERE id = ?2",
+                (bypassed_count, &lesson_id),
+            )
+            .unwrap();
+        };
+        lesson_specs
+            .iter()
+            .for_each(|(title, problem, bypassed_count)| {
+                fn_insert(title, problem, *bypassed_count)
+            });
+        (0..UNRELATED_LESSONS).for_each(|_lesson_index| fn_insert("printer jam", "paper stuck", 0));
+        (temp_dir, vec![(Domain::Shared, conn)])
+    }
+
+    fn titles_by_reminders(opened: &[(Domain, Connection)], search_text: &str) -> Vec<String> {
+        let fts_query: String = query::fts_query_from_text(search_text).expect("usable words");
+        search_by_reminders(opened, search_text, &fts_query, false, NO_CAP)
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.lesson.title)
+            .collect()
+    }
+
+    #[test]
+    fn search_by_reminders_excludes_a_weak_match() {
+        const MANY_REMINDERS: i64 = 9;
+        let (_temp_dir, opened) = opened_shared(&[
+            ("registry token rotation expired", "strong match", 0),
+            ("registry outage", "weak match", MANY_REMINDERS),
+        ]);
+        assert_eq!(
+            titles_by_reminders(&opened, "registry token rotation expired"),
+            ["registry token rotation expired"]
+        );
+    }
+
+    /// The "git push" case of issue 19: a two-word query can share at most weight 2, so a fixed bar of
+    /// `MIN_SHARED_WEIGHT` would return nothing for it.
+    #[test]
+    fn search_by_reminders_finds_a_two_term_match() {
+        let (_temp_dir, opened) = opened_shared(&[(
+            "never push before the review",
+            "a git push went out unreviewed",
+            MORE_REMINDERS,
+        )]);
+        assert_eq!(
+            titles_by_reminders(&opened, "git push"),
+            ["never push before the review"]
+        );
+    }
+
+    #[test]
+    fn query_weight_sums_identifier_and_ordinary_terms() {
+        let lone_identifier: Vec<String> = vec!["not_found_or_no_access".to_string()];
+        let ordinary_words: Vec<String> = ["registry", "token"].map(String::from).to_vec();
+        assert_eq!(query_weight(&lone_identifier), MIN_SHARED_WEIGHT);
+        assert_eq!(
+            query_weight(&ordinary_words),
+            ordinary_words.len() * ORDINARY_TERM_WEIGHT
+        );
+        let (_temp_dir, opened) = opened_shared(&[(
+            "registry pull fails",
+            "docker pull said not_found_or_no_access",
+            FEW_REMINDERS,
+        )]);
+        assert_eq!(
+            titles_by_reminders(&opened, "not_found_or_no_access"),
+            ["registry pull fails"]
         );
     }
 
