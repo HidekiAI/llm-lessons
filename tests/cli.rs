@@ -646,6 +646,136 @@ fn search_raw_passes_fts5_syntax_and_reports_a_bad_expression() {
     );
 }
 
+/// The words every reminder-ranking fixture lesson shares with the query.
+const REMINDER_QUERY: &str = "registry token rotation expired";
+
+/// Adds a shared lesson with the given title and problem and returns its id.
+fn add_titled(lessons_home: &Path, title: &str, problem: &str) -> String {
+    expect_success(run_lessons(
+        lessons_home,
+        &[
+            "add",
+            "--to",
+            "shared",
+            "--title",
+            title,
+            "--problem",
+            problem,
+        ],
+    ))
+    .trim()
+    .to_string()
+}
+
+/// A home where the best text match is never reminded and the worst text match was reminded once.
+/// Returns `(best_id, reminded_id)`; unrelated lessons keep the query words out of most lessons.
+fn home_with_a_reminded_weak_match() -> (tempfile::TempDir, String, String) {
+    let temp_dir = tempfile::tempdir().unwrap();
+    init_all(temp_dir.path());
+    let best_id: String = add_titled(temp_dir.path(), REMINDER_QUERY, "strong match");
+    let reminded_id: String = add_titled(
+        temp_dir.path(),
+        "the reminded lesson",
+        &format!("long problem text in which the {REMINDER_QUERY} at last"),
+    );
+    ["printer jam", "paper stuck", "toner low"]
+        .iter()
+        .for_each(|title| {
+            add_titled(temp_dir.path(), title, "unrelated");
+        });
+    expect_success(run_lessons(temp_dir.path(), &["bypassed", &reminded_id]));
+    (temp_dir, best_id, reminded_id)
+}
+
+#[test]
+fn search_without_by_reminders_keeps_text_score_order() {
+    let (temp_dir, best_id, reminded_id) = home_with_a_reminded_weak_match();
+    assert_eq!(
+        search_ids(
+            temp_dir.path(),
+            &["search", REMINDER_QUERY, "--format", "json"]
+        ),
+        vec![best_id.clone(), reminded_id]
+    );
+    assert_eq!(
+        search_ids(
+            temp_dir.path(),
+            &["search", REMINDER_QUERY, "--limit", "1", "--format", "json"]
+        ),
+        vec![best_id],
+        "the reminded lesson stays below the limit"
+    );
+}
+
+#[test]
+fn search_by_reminders_prints_the_reminded_lesson_first_in_json_and_text() {
+    let (temp_dir, _best_id, reminded_id) = home_with_a_reminded_weak_match();
+    let reminder_args: &[&str] = &["search", REMINDER_QUERY, "--by-reminders", "--limit", "1"];
+    assert_eq!(
+        search_ids(
+            temp_dir.path(),
+            &[reminder_args, &["--format", "json"]].concat()
+        ),
+        vec![reminded_id.clone()]
+    );
+    let search_text: String = expect_success(run_lessons(temp_dir.path(), reminder_args));
+    assert!(search_text.starts_with(&reminded_id), "{search_text}");
+}
+
+#[test]
+fn search_by_reminders_with_raw_skips_the_relevance_filter() {
+    // A prefix query: its one plain term ("rotat") is no whole word of any lesson, so a filter would drop both.
+    let (temp_dir, best_id, reminded_id) = home_with_a_reminded_weak_match();
+    assert_eq!(
+        search_ids(
+            temp_dir.path(),
+            &[
+                "search",
+                "rotat*",
+                "--raw",
+                "--by-reminders",
+                "--format",
+                "json"
+            ]
+        ),
+        vec![reminded_id, best_id]
+    );
+}
+
+#[test]
+fn search_by_reminders_twice_returns_the_same_score_order_on_a_full_tie() {
+    // Equal reminder counts (none) and stamps (none); added worst match first, so ids run against score order.
+    let temp_dir = tempfile::tempdir().unwrap();
+    init_all(temp_dir.path());
+    let worst_id: String = add_titled(
+        temp_dir.path(),
+        "weakest",
+        &format!("long problem text in which the {REMINDER_QUERY} at last"),
+    );
+    let middle_id: String = add_titled(temp_dir.path(), "middle", &format!("the {REMINDER_QUERY}"));
+    let best_id: String = add_titled(temp_dir.path(), REMINDER_QUERY, "strong match");
+    ["printer jam", "paper stuck", "toner low"]
+        .iter()
+        .for_each(|title| {
+            add_titled(temp_dir.path(), title, "unrelated");
+        });
+    let fn_by_reminders_ids = || {
+        search_ids(
+            temp_dir.path(),
+            &[
+                "search",
+                REMINDER_QUERY,
+                "--by-reminders",
+                "--format",
+                "json",
+            ],
+        )
+    };
+    let first_run: Vec<String> = fn_by_reminders_ids();
+    assert_eq!(first_run, vec![best_id, middle_id, worst_id]);
+    assert_eq!(fn_by_reminders_ids(), first_run);
+}
+
 #[test]
 fn move_carries_a_lesson_to_another_file_and_search_follows_it() {
     let (temp_dir, _shared_id, work_id) = work_laptop_home();

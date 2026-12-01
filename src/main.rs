@@ -90,6 +90,9 @@ enum Command {
         /// Pass TEXT to FTS5 unchanged, as a query expression
         #[arg(long)]
         raw: bool,
+        /// Rank by how often the user had to remind the agent, then newest reminder; for agents
+        #[arg(long)]
+        by_reminders: bool,
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
         format: OutputFormat,
     },
@@ -297,6 +300,7 @@ fn main() -> Result<ExitCode> {
             in_domains,
             limit,
             raw,
+            by_reminders,
             format,
         } => fn_done(run_search(
             &fn_lessons_home()?,
@@ -304,6 +308,7 @@ fn main() -> Result<ExitCode> {
             in_domains,
             limit,
             raw,
+            by_reminders,
             format,
         )),
         Command::Retire { id, by } => fn_done(run_retire(&fn_lessons_home()?, &id, &by)),
@@ -733,6 +738,7 @@ fn run_search(
     in_domains: Option<DomainList>,
     limit: usize,
     raw: bool,
+    by_reminders: bool,
     format: OutputFormat,
 ) -> Result<()> {
     let domains: Vec<Domain> = match in_domains {
@@ -745,11 +751,18 @@ fn run_search(
     } else {
         query::fts_query_from_text(search_text)
     };
-    journal!("search: {search_text:?} -> {fts_query:?} in {domains:?}");
+    journal!(
+        "search: {search_text:?} -> {fts_query:?} in {domains:?}, by_reminders {by_reminders}"
+    );
     let hits: Vec<SearchHit> = match &fts_query {
         Some(fts_query) => {
             let opened = db::open_existing_domains(lessons_home, &domains)?;
-            store::search_all(&opened, fts_query, limit).with_context(|| match raw {
+            // People get pure text-score order; agents pass the flag to rank lessons they keep forgetting first.
+            match by_reminders {
+                true => hook::search_by_reminders(&opened, search_text, fts_query, raw, limit),
+                false => store::search_all(&opened, fts_query, limit),
+            }
+            .with_context(|| match raw {
                 true => format!("invalid FTS5 query from --raw: {fts_query}"),
                 false => format!("search failed for {fts_query}"),
             })?
