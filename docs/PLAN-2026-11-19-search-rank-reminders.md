@@ -89,7 +89,7 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
 
 - `search` (`pub`, `store.rs:407`) gets an `only_reminded: bool` parameter (adds `AND l.bypassed >= 1`; the caller passes
   `REMINDED_POOL_CAP` as the limit, D7) so the SQL stays one statement body. MEASURED 2026-11-20: it has 6 call sites,
-  `search_all` (`store.rs:460`) and the test helper `search_ids` (`store.rs:968`) plus four direct test calls
+  `search_all` (`store.rs:460`) and the test helper `search_ids` (declared `store.rs:967`, call at 968) plus four direct test calls
   (`store.rs:1098`, `1109`, `1148`, `1160`); S1 updates all of them in the same commit. `search_all` keeps its own
   signature and its callers.
 - `reminder_pool` = `search_all(score_pool)` chained with the reminded-only search of every file, deduplicated by

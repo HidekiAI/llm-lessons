@@ -42,7 +42,8 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   re-run here. The tests use fixtures instead.
 - UNVERIFIED: whether `lessons search` JSON output under the flag breaks a consumer. `grep -rn search scripts/ skills/`
   finds the skill text and one call, `scripts/setup.sh:480` (text mode, `--limit 1`, output discarded); its other hits
-  are a comment and `default_search` test lines. The README mentions search only in prose. No JSON consumer.
+  are a comment and `default_search` test lines. The README shows `lessons search` only as human-run examples
+  (lines 76, 108, 175, 196). No JSON consumer.
 
 ## Tests
 
