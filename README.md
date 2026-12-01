@@ -73,7 +73,7 @@ lessons add --to shared --title "..." --problem "exact error text" \
     --root-cause "..." --resolution "..." --failed "what did not work" --tags "rust sqlite"
 lessons add --to work --json - < lesson.json    # one lesson as JSON, for LLMs
 lessons add --to work --edit                    # fill a template in $EDITOR
-lessons search "pasted error text"              # --in work,shared  --raw  --format json
+lessons search "pasted error text"              # --in work,shared  --raw  --by-reminders  --format json
 lessons show <id>                               # --format json
 lessons list --tag rust                         # --in, --limit
 lessons update <id> --resolution "..."          # an empty value clears a field
@@ -121,7 +121,7 @@ claude mcp add --scope user lessons -- lessons mcp
 
 ### Optional: prompt hook
 
-Both agents can search on every prompt: `lessons hook user-prompt-submit` prints matching lessons, which the agent adds as context, prints nothing when none match, and always exits 0, so it never blocks a prompt. A lesson matches only when it shares at least four ordinary words with the prompt, or one identifier-like term (`not_found_or_no_access`, `src/mcp.rs`, `v1.2.3`), as whole words (no stemming, so `failing` does not match `failed`); so chat prompts and prompts of one ordinary word print nothing. Matching lessons are printed in this order: those whose context names the current directory first, then the ones with the highest `bypassed` count, then by search score; the count only reorders lessons that already match, it never adds one. Claude Code runs it from a hook entry (below); opencode runs it from the plugin that `scripts/setup.sh --agents opencode` installs (see Install).
+Both agents can search on every prompt: `lessons hook user-prompt-submit` prints matching lessons, which the agent adds as context, prints nothing when none match, and always exits 0, so it never blocks a prompt. A lesson matches only when it shares at least four ordinary words with the prompt, or one identifier-like term (`not_found_or_no_access`, `src/mcp.rs`, `v1.2.3`), as whole words (no stemming, so `failing` does not match `failed`); so chat prompts and prompts of one ordinary word print nothing. Matching lessons are printed in this order: those whose context names the current directory first, then the ones with the highest `bypassed` count, then the newest reminder, then by search score; a reminded lesson that passes the filter is found even when its text score is low. Claude Code runs it from a hook entry (below); opencode runs it from the plugin that `scripts/setup.sh --agents opencode` installs (see Install).
 
 <details>
 <summary>Hook setup for <code>~/.claude/settings.json</code></summary>
@@ -316,7 +316,7 @@ No: no rows are cached in the prompt, and the DB never enters it whole. The DB s
 |---|---|---|
 | Prompt hook (`lessons hook user-prompt-submit`) | lessons that pass the relevance filter (four shared ordinary words, or one identifier-like term), one block each: the first line of its title, problem, root cause, fix and failed tries | `max_results` lessons (default 5), each line cut at 300 characters, the whole output cut at 8,000 characters |
 | MCP `search_lessons` | the matching lessons as JSON, every field in full, only when the agent calls the tool | `limit` lessons, default `max_results` (5); no character cap |
-| CLI `lessons search` | matching lessons, every field in full, only when run | `--limit` lessons, default 10; no character cap |
+| CLI `lessons search` | matching lessons by search score, every field in full, only when run; `--by-reminders` (which the skill passes) keeps the relevant ones and ranks by `bypassed` count, then newest reminder | `--limit` lessons, default 10; no character cap |
 
 Only the hook adds text to the prompt on its own, and a prompt that matches nothing gets nothing added (see the prompt hook section for why chat prompts and one-word prompts match nothing). Its size depends on its caps, not on how many lessons the files hold: 50 lessons or 50,000 add at most 8,000 characters, about 2,000 tokens at the common rule of thumb of 4 characters per token (an estimate; tokenizers differ). MCP and the CLI cap the number of lessons, not their length, so a lesson with a long fix returns the whole fix; the agent sees that output only when it asked for it.
 
