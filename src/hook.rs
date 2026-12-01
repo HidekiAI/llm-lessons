@@ -4,7 +4,6 @@
 //! still exits 0, because exit code 2 would block the prompt. Hits go to stdout, which the agent
 //! adds to the conversation as context; no hits means no output at all.
 
-use std::cmp::Reverse;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -55,10 +54,11 @@ pub fn user_prompt_submit(lessons_home: &Path, hook_stdin: impl Read) -> Result<
             let opened = open_readable_domains(lessons_home, &hook_config.domains);
             // The query is an OR of the prompt's words, so it returns the best lessons for ANY prompt; keep
             // only those that share enough with this one (issue 5).
-            // The pool is a deliberate bound, a latency and recall trade-off: the search ranks by bm25 (rare words
+            // The score pool is a deliberate bound, a latency and recall trade-off: the search ranks by bm25 (rare words
             // dominate), not by shared words, so a lesson that shares four common words can rank below the pool and be missed.
             // An identifier term ranks high, so the weight-4 path is nearly safe; only the four-ordinary-words path can miss.
-            let candidate_hits: Vec<SearchHit> = store::search_all(
+            // A reminded lesson (bypassed >= 1) joins the pool whatever its score, so only never-reminded ones can miss.
+            let candidate_hits: Vec<SearchHit> = store::reminder_pool(
                 &opened,
                 fts_query,
                 hook_config.max_results.saturating_mul(BOOST_POOL_FACTOR),
@@ -160,7 +160,8 @@ fn open_readable_domains(lessons_home: &Path, domains: &[Domain]) -> Vec<(Domain
 }
 
 /// Orders the candidates: hits whose `context` names the current directory first, then within each group the
-/// lessons the user most often had to remind the agent of (`bypassed`), then score order; cuts to `max_results`.
+/// lessons the user most often had to remind the agent of (`bypassed`), then the newest reminder, then score order;
+/// cuts to `max_results`.
 fn order_candidates(
     candidate_hits: Vec<SearchHit>,
     cwd: Option<&Path>,
@@ -176,7 +177,7 @@ fn order_candidates(
         (None, _) | (_, None) => false,
     };
     let fn_most_bypassed_first = |mut mut_group: Vec<SearchHit>| -> Vec<SearchHit> {
-        mut_group.sort_by_key(|hit| Reverse(hit.lesson.bypassed)); // stable: equal counts keep score order
+        store::sort_by_reminders(&mut mut_group); // stable: equal keys keep score order
         mut_group
     };
     let (boosted, other_hits): (Vec<SearchHit>, Vec<SearchHit>) =
@@ -534,6 +535,58 @@ mod tests {
         );
     }
 
+    /// The pool-cut case of issue 19: a reminded lesson that shares four words with the prompt but ranks below
+    /// the score pool (`max_results x BOOST_POOL_FACTOR`) is still printed.
+    #[test]
+    fn reminded_lesson_below_the_pool_cut_is_printed() {
+        const MANY_REMINDERS: i64 = 3;
+        const UNRELATED_LESSONS: usize = 5; // so the prompt words are not in every lesson (bm25 flattens such words)
+        let temp_dir = tempfile::tempdir().unwrap();
+        let conn = open(&Domain::Shared.file_path(temp_dir.path()), OpenMode::Create).unwrap();
+        let fn_insert = |title: &str, problem: &str| {
+            insert(
+                &conn,
+                &NewLesson {
+                    title: title.into(),
+                    problem: problem.into(),
+                    ..NewLesson::default()
+                },
+            )
+            .unwrap()
+        };
+        let score_pool: usize = config::HookConfig::default()
+            .max_results
+            .saturating_mul(BOOST_POOL_FACTOR);
+        // Every one of these outranks the target: the words sit in the title, which bm25 weighs most.
+        (0..score_pool).for_each(|lesson_index| {
+            fn_insert(
+                "registry token rotation expired",
+                &format!("strong match {lesson_index}"),
+            );
+        });
+        (0..UNRELATED_LESSONS).for_each(|_lesson_index| {
+            fn_insert("printer jam", "paper stuck");
+        });
+        let target_id: String = fn_insert(
+            "the reminded target lesson",
+            "long text where the registry token rotation expired at last",
+        );
+        conn.execute(
+            "UPDATE lesson SET bypassed = ?1 WHERE id = ?2",
+            (MANY_REMINDERS, &target_id),
+        )
+        .unwrap();
+        let hook_text: String = hook_output(
+            temp_dir.path(),
+            r#"{"prompt":"registry token rotation expired"}"#,
+        )
+        .unwrap();
+        assert!(
+            hook_text.contains("the reminded target lesson"),
+            "{hook_text}"
+        );
+    }
+
     #[test]
     fn max_results_caps_the_output() {
         let temp_dir = tempfile::tempdir().unwrap();
@@ -698,9 +751,9 @@ mod tests {
     }
 
     #[test]
-    fn more_bypassed_ranks_first_and_equal_counts_keep_score_order() {
+    fn more_bypassed_ranks_first_then_newest_reminder() {
         // Listed in score order, as search_all returns them; three ties at 0 and two at MORE_REMINDERS.
-        // The tied pair's last_bypassed_at runs opposite to score, so ranking by time would swap them.
+        // The tied pair's last_bypassed_at runs opposite to score, so the newer reminder ("fourth") must move up.
         let fn_last_bypassed_at = |hit: SearchHit, stamp: &str| SearchHit {
             lesson: crate::store::Lesson {
                 last_bypassed_at: Some(stamp.to_string()),
@@ -726,9 +779,9 @@ mod tests {
         };
         assert_eq!(
             ordered_titles(fn_candidates(), None, NO_CAP),
-            ["second", "fourth", "fifth", "first", "third", "sixth"]
+            ["fourth", "second", "fifth", "first", "third", "sixth"]
         );
-        let most_reminded: &[&str] = &["second", "fourth"];
+        let most_reminded: &[&str] = &["fourth", "second"];
         assert_eq!(
             ordered_titles(fn_candidates(), None, most_reminded.len()),
             most_reminded,
