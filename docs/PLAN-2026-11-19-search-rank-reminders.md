@@ -7,7 +7,7 @@ pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked
 
 ## TODO (resume here, in order)
 
-Status 2026-12-01: S0-S6 done (code, skill, README); S7 (self-review, push) in progress. Gate findings were not filed as issues: @me 2026-12-01 "skip the issues". Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
+Status 2026-12-01: S0-S7 done; on trunk at `6e9e498` (rebased onto trunk, no force push). #19 stays open until #33. Gate findings were not filed as issues: @me 2026-12-01 "skip the issues". Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
 D9 at 91/100; scores, the D10 answers and review history are in "Plan gate" in the detail doc.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
@@ -139,7 +139,7 @@ tests prints `0 passed` and must not count as done).
 | S3 | `src/hook.rs`: `search_by_reminders` (`pub(crate)`, `shared_weight` stays private; bar and `--raw` skip per D5); new private `query_weight` and shared `fn_term_weight` (Design) | D5 | `cargo test search_by_reminders_excludes_a_weak_match`, `cargo test search_by_reminders_finds_a_two_term_match` and `cargo test query_weight_sums_identifier_and_ordinary_terms` (one filter per run) each print `ok. 1 passed`; mutations red |
 | S4 | `src/main.rs` (tests in `tests/cli.rs`): `Search` gets `#[arg(long)] by_reminders: bool` (help: "Rank by how often the user had to remind the agent, then newest reminder; for agents"); `run_search` calls `hook::search_by_reminders` when set, else the unchanged `search_all` path. Bar and `--raw` skip per D5 | D1, D5, T3, T6 | `cargo test --test cli` passes at least one test; mutations red |
 | S5 | `skills/lessons/SKILL.md` line 14, step 1 of "Before a task: search": the command becomes `lessons search --by-reminders "<text>"` plus one sentence why ("lessons you were reminded of rank first"); step 2 needs no change. Add a `skill_` test in `src/main.rs` (none exists today) | D1 (skill passes the flag) | `grep -c -- '--by-reminders' skills/lessons/SKILL.md` prints at least 1; `cargo test skill_` passes at least one test |
-| S6 | `README.md` three sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 270 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3). The line 269 MCP row waits for #33 (D9) | D1, D2, D3, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 270; `grep -n 'remind' README.md` lists 124 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
+| S6 | `README.md` three sites, each tied to a ticket line: line 76 CLI example gains `--by-reminders` (D1, T3); line 124 hook paragraph: "the count only reorders lessons that already match, it never adds one" becomes "a reminded lesson that passes the filter is found even when its text score is low" (D2), and its ordering sentence "then the ones with the highest `bypassed` count, then by search score" becomes "then the ones with the highest `bypassed` count, then the newest reminder, then by search score" (D3); line 319 CLI row: plain search stays text-score, `--by-reminders` ranks by count (D1, T3). The line 318 MCP row waits for #33 (D9) | D1, D2, D3, T3 | `grep -n -- '--by-reminders' README.md` lists lines 76 and 319; `grep -n 'remind' README.md` lists 124 (among others); `grep -c 'newest reminder' README.md` prints at least 1 |
 | S7 | none: confirm every ledger row is done and `git status` is clean, run the self-review, then ask @me before pushing | the push rule (Standing constraints) | the self-review dev-score is at least 95 and the `refs/notes/self-review` note on the tip says `verdict=PUSH-READY` |
 
 ## STEP LEDGER
@@ -151,13 +151,13 @@ passed count per test target; every later step's passed count is at least the pr
 | Step | Status | Evidence | Read first | STOP if |
 |---|---|---|---|---|
 | S0 | done | baseline `test result: ok`: 282, 37, 2, 2, 5 passed | this plan, `git status` | the working tree is dirty or the branch is not `feat/search-rank-reminders`; run `cargo test 2>&1 \| grep 'test result'`, paste it as Evidence, STOP if any target fails |
-| S1 | done | `e33aad1`; `cargo test store::` 40 passed; 11 mutations red | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
-| S2 | done | `9236b37`; both named tests `ok. 1 passed`; 4 mutations red | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
-| S3 | done | `d4c7cf5`; the three named tests `ok. 1 passed`; 3 mutations red (the sort mutation is caught in S4) | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
-| S4 | done | `d33e5e4`; `cargo test --test cli` 41 passed; 5 mutations red | S3 evidence, `main.rs:81-95`, `main.rs:730-767` | `search_by_reminders` does not exist in `hook.rs` |
-| S5 | done | `bdf48fb`; `cargo test skill_` 1 passed; mutation red | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
-| S6 | done | `c50ae07`; `--by-reminders` at README 76 and 270, `newest reminder` count 2 | S5 evidence, D8, README lines 76, 124, 270 | any earlier step is not done, or a cited README line has moved |
-| S7 | pending | none | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
+| S1 | done | `de54e6f`; `cargo test store::` 40 passed; 11 mutations red | Design, Premises (detail doc), `store.rs:407-466` | S0 is not done |
+| S2 | done | `f2de0ec`; both named tests `ok. 1 passed`; 4 mutations red | S1 evidence, `hook.rs:53-75`, `hook.rs:164-190`, `hook.rs:701-740` | S1 is not done, or `cargo test store::` shows `0 passed` |
+| S3 | done | `93a65e3`; the three named tests `ok. 1 passed`; 3 mutations red (the sort mutation is caught in S4) | S2 evidence, D5, `hook.rs:87-135` | S2 is not done |
+| S4 | done | `d5faf76`; `cargo test --test cli` 41 passed; 5 mutations red | S3 evidence, `main.rs:81-95`, `main.rs:730-767` | `search_by_reminders` does not exist in `hook.rs` |
+| S5 | done | `aa2ea3b`; `cargo test skill_` 1 passed; mutation red | S4 evidence, `skills/lessons/SKILL.md:14` | `cargo run -- search --help` does not list `--by-reminders` |
+| S6 | done | `8a01853`; `--by-reminders` at README 76 and 319, `newest reminder` count 2 | S5 evidence, D8, README lines 76, 124, 319 | any earlier step is not done, or a cited README line has moved |
+| S7 | done | independent review 98/100, 0 findings; full `cargo test` green after the rebase; trunk `d1ede1c..6e9e498` | all Evidence above | any step is not done; then confirm `git status` is clean and nothing is in flight, and ask @me before pushing |
 
 ## Standing constraints
 
@@ -172,9 +172,9 @@ permission from @me, by remote name, never forced.
   Until then an existing install gets the new flag only if its owner updates `SKILL.md`; the hook change applies at
   once.
 - Make the plain CLI flag the default later, if the owner wants (D1 says no for now).
-- #33: the MCP half of #19 (T1, T2, D4, the README line 269 row), per D9.
+- #33: the MCP half of #19 (T1, T2, D4, the README line 318 row), per D9.
 - #34 session-start hook reusing `sort_by_reminders`.
 - #37 (include marked lessons on every search, outside the keyword match): a separate mechanism, not this ticket.
 - Make `REMINDED_POOL_CAP` (D7) configurable in the config file (`config.toml`; @me said yaml, the file is TOML).
 - README/SKILL edits that serve neither of the two #19 items (D8): the agent-rules sample (README line 108, which still
-  tells agents plain `lessons search`), the setup text (README line 175) and the search-scope line (README line 196).
+  tells agents plain `lessons search`), the setup text (README line 193) and the search-scope line (README line 214).
