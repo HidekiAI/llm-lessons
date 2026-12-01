@@ -70,6 +70,8 @@ Decided with @me 2026-12-01 (after the gate):
 - D9 MCP half deferred to #33. #33 says it "Closes or narrows: #3, #4, and the MCP part of #19". T1, T2 and D4 move
   there; `src/mcp.rs` is not touched by this plan. `search_by_reminders` is built for the CLI, and an MCP change can
   call it later.
+- D10 (answering the iteration-4 gate refinements): `search` keeps the `only_reminded: bool` parameter (no separate
+  `search_reminded` function), and #19 stays open until #33 lands, then closes (not retitled).
 
 Premises, tests, provenance and the gate history are in [the detail doc](PLAN-2026-11-19-search-rank-reminders-detail.md).
 

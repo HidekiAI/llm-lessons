@@ -135,8 +135,8 @@ Re-gated after D9 (2026-12-01, MCP half moved to #33): iteration 4 passed (below
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
   Accepted by @me ("close enough, I'll take 94/100").
 - 2026-12-01 iteration 4 (re-gate after D9, on `27ca562`): 91/100 (Traceability 33/35, Coverage 22/25, Minimality
-  13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. Open refinements, awaiting @me: whether #19
-  closes after #33 or is retitled to the CLI half; whether the README:108 agent-rules sample joins S5/S6 (T5) or stays a
-  follow-up (D8); `only_reminded: bool` vs a separate `search_reminded` function; S2/S3 "Done when" naming the new tests.
+  13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. Refinements: #19 closes after #33
+  and the `only_reminded: bool` flag stays (D10). Still awaiting @me: whether the README:108 agent-rules sample joins
+  S5/S6 (T5) or stays a follow-up (D8), and whether S2/S3 "Done when" name the new tests.
 - After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
   the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
