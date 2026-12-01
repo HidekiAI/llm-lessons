@@ -8,7 +8,7 @@ skill tells agents to pass the flag. Detail below.
 ## TODO (resume here, in order)
 
 Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. Gate iteration 3 scored 94/100 (pass 90) and
-@me accepted it ("close enough, I'll take 94/100"); its findings and five later independent re-reviews were fixed (see
+@me accepted it ("close enough, I'll take 94/100"); its findings and the later independent re-reviews were fixed (see
 "Plan gate" in the detail doc). Scores are listed there.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
@@ -16,10 +16,10 @@ Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. Gate
 3. DONE 2026-11-20: `plan-ticket-gate` iteration 3 passed at 94/100, accepted by @me; its findings handled (see "Plan gate", detail doc).
 4. PENDING: record each gate finding (gate iterations 1 to 3 and the self-review) as its own issue (closed, with how it
    was fixed). The plan itself is committed.
-5. Ask @me whether to code S1 (Rust) with the `coding-assistant` skill or have the assistant write it. Tests come
-   first and the assistant writes them.
-6. Run S0-S7 in order (S1-S6 are the code steps); full `cargo test` before each commit; self-review must reach a
-   dev-score of 95/100.
+5. Ask @me whether to code S1-S4 (Rust) with the `coding-assistant` skill or have the assistant write them. Tests
+   come first and the assistant writes them.
+6. Run S0-S7 in order (S1-S4 are the Rust steps; S5-S6 are docs); full `cargo test` before each commit; self-review
+   must reach a dev-score of 95/100.
 
 ## Requirements
 
@@ -95,14 +95,16 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
 - `reminder_pool` = `search_all(score_pool)` chained with the reminded-only search of every file, deduplicated by
   `(domain, id)`, then `total_cmp` on score (the same order `search_all` returns). Its two queries are not one snapshot
   (accepted, D6).
-- `hook::search_by_reminders(opened, search_text, fts_query, raw, limit)` (the caller passes the `fts_query: &str` it
-  already built, so a stopwords-only query, where `fts_query_from_text` returns `None`, is handled by the caller as
-  today (`main.rs:757`, `mcp.rs:362`: empty result, not an error), and each caller keeps its own error context,
-  e.g. the CLI's `invalid FTS5 query from --raw` (`main.rs:752-755`); `search_text` is only for `terms_from_text`) (new, `pub(crate)`, in `hook.rs` because that file owns
-  `shared_weight` and the relevance constants): `reminder_pool(limit.saturating_mul(BOOST_POOL_FACTOR))` (saturating like the hook at `hook.rs:64`; the MCP `limit`
-  is caller-supplied, `mcp.rs:266`), relevance filter with the
-  D5 bar (no filter when `raw`, D5), `sort_by_reminders`, `truncate(limit)`. Used by CLI `--by-reminders` and MCP.
-  A move of the relevance code to its own module is a follow-up, not this ticket.
+- `hook::search_by_reminders(opened, search_text, fts_query, raw, limit)`: new, `pub(crate)`, in `hook.rs` because
+  that file owns `shared_weight` and the relevance constants. Used by CLI `--by-reminders` and MCP. A move of the
+  relevance code to its own module is a follow-up, not this ticket.
+- Caller contract: the caller passes the `fts_query: &str` it already built. A stopwords-only query, where
+  `fts_query_from_text` returns `None`, stays the caller's empty result, not an error (`main.rs:757`, `mcp.rs:363`).
+  Each caller keeps its own error context, e.g. the CLI's `invalid FTS5 query from --raw` (`main.rs:752-755`).
+  `search_text` is only for `terms_from_text`.
+- Steps inside it: `reminder_pool(limit.saturating_mul(BOOST_POOL_FACTOR))` (saturating like the hook at `hook.rs:64`;
+  the MCP `limit` is caller-supplied, `mcp.rs:266`), the relevance filter with the D5 bar (no filter when `raw`, D5),
+  `sort_by_reminders`, `truncate(limit)`.
 - D5 bar function (new, owned by S3, private in `hook.rs` beside `shared_weight` at `hook.rs:114`):
   `query_weight(query_terms: &[String]) -> usize` sums the weight of each term of `query::terms_from_text(search_text)`
   (`query.rs:62`; the hook already calls it at `hook.rs:48`) with the rule `shared_weight` uses inline today

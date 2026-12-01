@@ -126,7 +126,7 @@ Test classes (testing.md):
 
 ## Plan gate
 
-Current step: plan gate iteration 3 scored 94/100 on 2026-11-20 (pass 90); @me accepted it ("close enough, I'll take
+Gate outcome: plan gate iteration 3 scored 94/100 on 2026-11-20 (pass 90); @me accepted it ("close enough, I'll take
 94/100"). The iteration-3 findings and the self-review items were handled in one editing pass 2026-11-20: mutation
 restore via scratch copy plus `cmp` (never `git checkout`), tie fixture stated, `--raw` labelled an existing flag
 (MEASURED `main.rs:90-92`), compile-error check cited with its lesson, `query_weight` named and owned by S3 with an
@@ -142,7 +142,10 @@ place all the docs in repos, I may continue working from home".
 - After the gate: four independent re-reviews, with their findings fixed in `7f53dc0`, `5047526` (adds the step ledger),
   `fe685f9` and `9e5e711`. A fifth on 2026-12-01 scored 92/100 (pre-push bar 95). Its findings were S0/S7 missing from
   Steps, the plan's length, this stale status, a garbled S5 cell, off-by-one `main.rs` lines, and the `order_candidates`
-  argument type. They were fixed in the commit after `9e5e711`, which also split the evidence into the detail doc.
+  argument type. They were fixed in `b84fccf`, which also split the evidence into the detail doc. A sixth on
+  2026-12-01 scored 94/100. Its findings were a wrong `mcp.rs` line, "S1-S6 are the code steps", this section's
+  "Current step" label, the unnamed fix commit, and one overlong Design bullet. They were fixed in the commit after
+  `b84fccf`.
 
 Iteration-2 to-do, all APPLIED 2026-11-20:
 
