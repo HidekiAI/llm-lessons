@@ -27,8 +27,8 @@ do; this file says why each claim holds and how each step is proven. Detail belo
   tied pair `last_bypassed_at` values opposite to score and asserts score order. D3 reverses that rule, so this test is
   CHANGED by S2 (its expected order flips for the tied pair, and so does the cut assertion at `hook.rs:731-736`,
   `most_reminded` `["second","fourth"]` becoming `["fourth","second"]`); it was the guard of #17 that "ranking does not change yet".
-  S2 also renames that test (its name says equal counts keep score order, which becomes false) and rewrites its comment
-  at `hook.rs:702-703`, which states the old rule.
+  S2 also renames that test to `more_bypassed_ranks_first_then_newest_reminder` (its name says equal counts keep
+  score order, which becomes false) and rewrites its comment at `hook.rs:702-703`, which states the old rule.
 - MEASURED 2026-11-20 (`src/query.rs`): `git` and `push` are not in `STOPWORDS` (`query.rs:25`) and pass
   `MIN_TERM_CHARS = 2` (`query.rs:13`), so a "git push" query yields two usable terms.
 - MEASURED: tests are in-source `#[cfg(test)] mod tests` (`#[cfg(test)]` at `hook.rs:245`, `mcp.rs:391`, `store.rs:616`, `main.rs:821`; each `mod tests {` is the next line) plus
@@ -61,13 +61,13 @@ counts (`FEW_REMINDERS`, `MORE_REMINDERS`), because `no_magic_numbers` rejects l
 | store: `reminder_pool` with `score_pool` 1 over 3 matching lessons where the reminded one has the worst score: returns it plus the best; duplicates collapsed when the reminded one is also in the top | D2, T5 | drop the reminded-only half; drop the dedup (shows twice) |
 | store: `reminder_pool` skips a retired (`superseded_by`) reminded lesson | D2 | drop `superseded_by IS NULL` from the reminded query |
 | store: with `REMINDED_POOL_CAP + 1` matching reminded lessons, the reminded half adds at most `REMINDED_POOL_CAP` | D7 | drop the limit from the reminded query |
-| hook: lesson with bypassed 3 at score rank beyond `max_results x BOOST_POOL_FACTOR` and sharing 4 words with the prompt is printed | D2 | revert S2's pool to `search_all` |
+| hook (`reminded_lesson_below_the_pool_cut_is_printed`): lesson with bypassed 3 at score rank beyond `max_results x BOOST_POOL_FACTOR` and sharing 4 words with the prompt is printed | D2 | revert S2's pool to `search_all` |
 | hook: same lesson sharing too few words is NOT printed (filter still applies; extends `hook.rs:521`, MEASURED: `a_bypassed_lesson_that_fails_the_relevance_filter_is_still_not_printed` sets `bypassed = 9` on every lesson, sends the one-word prompt `perl`, asserts empty output; it is a one-word case, not 2) | D2 | skip the filter for `bypassed >= 1` |
-| hook: `hook.rs:701` updated and renamed, comment `hook.rs:702-703` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
+| hook: `hook.rs:701` updated and renamed to `more_bypassed_ranks_first_then_newest_reminder`, comment `hook.rs:702-703` rewritten: tied pair now ordered `LATER` first against score order | D3 | remove the stamp key |
 | hook: current-repo lesson still beats a higher count (`hook.rs:740`, unchanged) | hook behaviour kept (D2, D3 change only the pool and the sort) | drop the partition |
-| hook: `search_by_reminders` excludes a weak match with count 9 sharing one word of a 4-word query | D5 | skip the filter |
-| hook: `search_by_reminders` with a "git push"-shaped (2-term) query finds a reminded lesson sharing both | T5, D5 | use fixed `MIN_SHARED_WEIGHT` as the bar |
-| hook: `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
+| hook (`search_by_reminders_excludes_a_weak_match`): `search_by_reminders` excludes a weak match with count 9 sharing one word of a 4-word query | D5 | skip the filter |
+| hook (`search_by_reminders_finds_a_two_term_match`): `search_by_reminders` with a "git push"-shaped (2-term) query finds a reminded lesson sharing both | T5, D5 | use fixed `MIN_SHARED_WEIGHT` as the bar |
+| hook (`query_weight_sums_identifier_and_ordinary_terms`): `query_weight` of one identifier-like term (`not_found_or_no_access`) equals `MIN_SHARED_WEIGHT`, of two ordinary words equals 2 (`2 x ORDINARY_TERM_WEIGHT`), and a reminded lesson sharing the lone identifier is returned (bar = `min(4, 4)`) | D5 | give an identifier term `ORDINARY_TERM_WEIGHT` in `fn_term_weight` (the lone-identifier query then has bar 1 and the equality goes red); sum over the lesson text instead of the query terms |
 | cli (`tests/cli.rs`): without the flag, a reminded lesson stays in text-score order and an out-of-limit one stays absent (`search --limit 1`) | T3, D1 | make `run_search` always call the reminder path |
 | cli: with `--by-reminders --limit 1` the reminded lesson is the one printed, in `--format json` too | D1, T6 | ignore the flag in `run_search` (`main.rs:749-758`, which computes `hits` once before branching on format at `main.rs:759-765`, so the JSON and text halves both go red) |
 | cli (`tests/cli.rs`): the same `search --by-reminders --format json` run twice returns the same ids in the same order | D3 (back-to-back repeat) | add an id tiebreak to the `sort_by_reminders` comparator. The fixture holds three lessons with equal `bypassed` and equal stamp, distinct text scores, ids running against score order; the test asserts the ids come back in score order both times (that order assertion is the one this mutation turns red; the run-1-equals-run-2 comparison alone would stay green) |
@@ -135,8 +135,8 @@ Re-gated after D9 (2026-12-01, MCP half moved to #33): iteration 4 passed (below
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
   Accepted by @me ("close enough, I'll take 94/100").
 - 2026-12-01 iteration 4 (re-gate after D9, on `27ca562`): 91/100 (Traceability 33/35, Coverage 22/25, Minimality
-  13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. Refinements: #19 closes after #33
-  and the `only_reminded: bool` flag stays (D10). Still awaiting @me: whether the README:108 agent-rules sample joins
-  S5/S6 (T5) or stays a follow-up (D8), and whether S2/S3 "Done when" name the new tests.
+  13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. All four refinements were answered by D10:
+  #19 closes after #33, the `only_reminded: bool` flag stays, README:108 stays a follow-up (D8), and the S2/S3
+  "Done when" name the new tests.
 - After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
   the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
