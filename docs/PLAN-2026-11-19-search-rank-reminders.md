@@ -7,11 +7,11 @@ pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked
 
 ## TODO (resume here, in order)
 
-Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. The plan gate passed and its findings are
-fixed; scores and review history are in "Plan gate" in the detail doc.
+Status 2026-12-01: plan only, no code. Branch `feat/search-rank-reminders`. The plan gate passed, and was re-gated after
+D9 at 91/100; scores, open refinements and review history are in "Plan gate" in the detail doc.
 
 1. `git switch feat/search-rank-reminders && git pull origin feat/search-rank-reminders`.
-2. PENDING: record each gate finding (gate iterations 1 to 3 and the self-review) as its own issue (closed, with how it
+2. PENDING: record each gate finding (gate iterations 1 to 4 and the self-review) as its own issue (closed, with how it
    was fixed). The plan itself is committed.
 3. Ask @me whether to code S1-S4 (Rust) with the `coding-assistant` skill or have the assistant write them. Tests
    come first and the assistant writes them.

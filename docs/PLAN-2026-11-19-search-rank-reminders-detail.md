@@ -127,12 +127,16 @@ Test classes (testing.md):
 
 Gate outcome: passed at iteration 3 (pass 90); its findings were fixed 2026-11-20 (branch log below). No code is
 written. @me 2026-11-19: "not coding today; just place all the docs in repos, I may continue working from home".
-The gate scored the plan before D9 (2026-12-01) moved the MCP half to #33; it was not re-gated after D9.
+Re-gated after D9 (2026-12-01, MCP half moved to #33): iteration 4 passed (below).
 
 - 2026-11-19 iteration 1: 84/100 (Traceability 31/35, Coverage 21/25, Minimality 12/15, Grounding 7/10, Provenance
   13/15; lost 16). No CRITICAL, no UNCOVERED cap. Q1 was open during scoring; now answered by D5.
 - 2026-11-20 iteration 2: 91/100 (Traceability 33/35, Coverage 22/25, Minimality 14/15, Grounding 9/10, Provenance 13/15).
 - 2026-11-20 iteration 3: 94/100 (Traceability 34/35, Coverage 23/25, Minimality 14/15, Grounding 9/10, Provenance 14/15).
   Accepted by @me ("close enough, I'll take 94/100").
+- 2026-12-01 iteration 4 (re-gate after D9, on `27ca562`): 91/100 (Traceability 33/35, Coverage 22/25, Minimality
+  13/15, Grounding 9/10, Provenance 14/15). No CRITICAL, no UNCOVERED cap. Open refinements, awaiting @me: whether #19
+  closes after #33 or is retitled to the CLI half; whether the README:108 agent-rules sample joins S5/S6 (T5) or stays a
+  follow-up (D8); `only_reminded: bool` vs a separate `search_reminded` function; S2/S3 "Done when" naming the new tests.
 - After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
   the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
