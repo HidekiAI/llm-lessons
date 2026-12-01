@@ -752,7 +752,7 @@ fn run_search(
         query::fts_query_from_text(search_text)
     };
     journal!(
-        "search: {search_text:?} -> {fts_query:?} in {domains:?}, by_reminders {by_reminders}"
+        "search: {search_text:?} -> {fts_query:?} in {domains:?}, by_reminders {by_reminders}, limit {limit}"
     );
     let hits: Vec<SearchHit> = match &fts_query {
         Some(fts_query) => {

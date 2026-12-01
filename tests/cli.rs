@@ -720,6 +720,22 @@ fn search_by_reminders_prints_the_reminded_lesson_first_in_json_and_text() {
     );
     let search_text: String = expect_success(run_lessons(temp_dir.path(), reminder_args));
     assert!(search_text.starts_with(&reminded_id), "{search_text}");
+    assert!(
+        search_ids(
+            temp_dir.path(),
+            &[
+                "search",
+                REMINDER_QUERY,
+                "--by-reminders",
+                "--limit",
+                "0",
+                "--format",
+                "json"
+            ]
+        )
+        .is_empty(),
+        "limit 0 prints nothing"
+    );
 }
 
 #[test]
