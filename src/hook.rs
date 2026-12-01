@@ -153,7 +153,7 @@ fn query_weight(query_terms: &[String]) -> usize {
 /// by reminders, cut to `limit`. The bar is the hook's, lowered to the query's own weight, so a two-word query needs
 /// both words rather than being impossible. `raw` skips the filter: an FTS5 expression has no plain words to weigh.
 /// No current-repo boost: a search is not tied to a working directory. The caller builds `fts_query` and keeps its
-/// own error context.
+/// own error context. It lives here, not in the CLI, because the relevance rule (`shared_weight` and its constants) does.
 pub(crate) fn search_by_reminders(
     opened: &[(Domain, Connection)],
     search_text: &str,
@@ -212,15 +212,15 @@ fn order_candidates(
         }
         (None, _) | (_, None) => false,
     };
-    let fn_most_bypassed_first = |mut mut_group: Vec<SearchHit>| -> Vec<SearchHit> {
+    let fn_most_reminded_first = |mut mut_group: Vec<SearchHit>| -> Vec<SearchHit> {
         store::sort_by_reminders(&mut mut_group); // stable: equal keys keep score order
         mut_group
     };
     let (boosted, other_hits): (Vec<SearchHit>, Vec<SearchHit>) =
         candidate_hits.into_iter().partition(fn_is_current_repo);
-    fn_most_bypassed_first(boosted)
+    fn_most_reminded_first(boosted)
         .into_iter()
-        .chain(fn_most_bypassed_first(other_hits))
+        .chain(fn_most_reminded_first(other_hits))
         .take(max_results)
         .collect()
 }
@@ -571,7 +571,7 @@ mod tests {
         );
     }
 
-    /// The pool-cut case of issue 19: a reminded lesson that shares four words with the prompt but ranks below
+    /// The pool-cut case: a reminded lesson that shares four words with the prompt but ranks below
     /// the score pool (`max_results x BOOST_POOL_FACTOR`) is still printed.
     #[test]
     fn reminded_lesson_below_the_pool_cut_is_printed() {
@@ -905,7 +905,7 @@ mod tests {
         );
     }
 
-    /// The "git push" case of issue 19: a two-word query can share at most weight 2, so a fixed bar of
+    /// The "git push" case: a two-word query can share at most weight 2, so a fixed bar of
     /// `MIN_SHARED_WEIGHT` would return nothing for it.
     #[test]
     fn search_by_reminders_finds_a_two_term_match() {
@@ -918,6 +918,25 @@ mod tests {
             titles_by_reminders(&opened, "git push"),
             ["never push before the review"]
         );
+    }
+
+    #[test]
+    fn search_by_reminders_with_limit_zero_returns_nothing_and_a_huge_limit_does_not_overflow() {
+        let (_temp_dir, opened) = opened_shared(&[(
+            "never push before the review",
+            "a git push went out unreviewed",
+            MORE_REMINDERS,
+        )]);
+        let fts_query: String = query::fts_query_from_text("git push").expect("usable words");
+        let fn_titles = |limit: usize| -> Vec<String> {
+            search_by_reminders(&opened, "git push", &fts_query, false, limit)
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.lesson.title)
+                .collect()
+        };
+        assert!(fn_titles(0).is_empty());
+        assert_eq!(fn_titles(usize::MAX), ["never push before the review"]); // limit x pool factor saturates
     }
 
     #[test]

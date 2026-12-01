@@ -509,6 +509,7 @@ pub fn reminder_pool(
         .into_iter()
         .flatten()
         .collect();
+    let (top_count, reminded_count): (usize, usize) = (top_hits.len(), reminded_hits.len()); // logged below, after both move
     // Keyed by file and id: a lesson half-moved by a crash lives in two files, and each copy is its own hit.
     let top_keys: BTreeSet<(&'static str, String)> = top_hits
         .iter()
@@ -524,7 +525,7 @@ pub fn reminder_pool(
         .collect();
     mut_pool.sort_by(|left_hit, right_hit| left_hit.score.total_cmp(&right_hit.score));
     journal!(
-        "reminder pool: {} hit(s), score pool {score_pool}",
+        "reminder pool: {} hit(s) from {top_count} by score (pool {score_pool}) and {reminded_count} reminded",
         mut_pool.len()
     );
     Ok(mut_pool)
@@ -1298,6 +1299,28 @@ mod tests {
         let shared_conn: Connection =
             open(&temp_dir.path().join("shared.db"), OpenMode::Create).unwrap();
         (temp_dir, work_conn, shared_conn)
+    }
+
+    #[test]
+    fn reminder_pool_keeps_each_copy_of_a_lesson_held_by_two_files() {
+        const ONE_BY_SCORE: usize = 1;
+        let (_temp_dir, work_conn, shared_conn) = work_and_shared();
+        let lesson_id: String = insert(&work_conn, &minimal_lesson()).unwrap();
+        bump_bypassed(&work_conn, &lesson_id).unwrap();
+        // A move that crashed after the copy: the same id, still reminded, in both files.
+        copy_into(
+            &shared_conn,
+            &find_by_id(&work_conn, &lesson_id).unwrap().unwrap(),
+        )
+        .unwrap();
+        let opened: Vec<(Domain, Connection)> =
+            vec![(Domain::Work, work_conn), (Domain::Shared, shared_conn)];
+        let pool_domains: BTreeSet<&str> = reminder_pool(&opened, "\"linker\"", ONE_BY_SCORE)
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.domain)
+            .collect();
+        assert_eq!(pool_domains, BTreeSet::from(["shared", "work"]));
     }
 
     #[test]
