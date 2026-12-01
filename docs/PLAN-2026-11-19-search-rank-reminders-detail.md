@@ -139,4 +139,4 @@ Re-gated after D9 (2026-12-01, MCP half moved to #33): iteration 4 passed (below
   #19 closes after #33, the `only_reminded: bool` flag stays, README:108 stays a follow-up (D8), and the S2/S3
   "Done when" name the new tests.
 - After the gate: independent pre-push re-reviews (2026-11-20 to 2026-12-01). Each one's findings and fixes are in
-  the branch history: `git log --oneline origin/trunk..feat/search-rank-reminders -- docs/`.
+  the branch history: `git log --oneline trunk -- docs/PLAN-2026-11-19-search-rank-reminders*.md` (rebased onto trunk; the old branch tip `80d6f3c` holds the pre-rebase hashes).

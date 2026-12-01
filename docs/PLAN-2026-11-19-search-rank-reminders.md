@@ -5,12 +5,12 @@ hook and a new CLI flag `--by-reminders`. A reminded lesson (bypassed >= 1) join
 rank, so it can no longer fall off the limit cut. Plain `lessons search` is unchanged; the shipped skill tells agents to
 pass the flag. The MCP half of #19 is deferred to #33 (D9). Detail in the linked doc.
 
-## TODO (resume here, in order)
+## Status
 
 Status 2026-12-01: S0-S7 done; the code reached trunk in `6e9e498` (rebased onto trunk, no force push). #19 stays open until #33. Gate findings were not filed as issues: @me 2026-12-01 "skip the issues". The plan gate passed, and was re-gated after
 D9 at 91/100; scores, the D10 answers and review history are in "Plan gate" in the detail doc.
 
-1. Done: S0-S7 (the assistant wrote the code; @me chose it 2026-12-01). Nothing is left for #19 here.
+1. Done: S0-S7; the assistant wrote the code (@me 2026-12-01: "code it and commit|push"). Nothing is left for #19 here.
 2. When #33 lands (the MCP half, D9), close #19.
 
 ## Requirements
@@ -123,6 +123,7 @@ pub fn reminder_pool(opened: &[(Domain, Connection)], fts_query: &str, score_poo
 ## Steps
 
 Code line refs in this plan (`hook.rs:178`, `store.rs:407`, ...) are positions in `99685ff`, the commit before S1; the code has since moved them.
+
 Each step is one commit; run the full `cargo test` (all targets, exit 0) before each commit. "Done when" is a command
 that also proves tests ran: `<cmd> 2>&1 | grep -E 'test result: ok\. [1-9][0-9]* passed'` (a filter that matches zero
 tests prints `0 passed` and must not count as done).
