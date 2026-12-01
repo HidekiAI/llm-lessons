@@ -836,6 +836,13 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    /// The shipped skill is how agents get reminder ranking, so it must keep passing the flag.
+    #[test]
+    fn skill_tells_agents_to_search_by_reminders() {
+        const SKILL_TEXT: &str = include_str!("../skills/lessons/SKILL.md");
+        assert!(SKILL_TEXT.contains("lessons search --by-reminders"));
+    }
+
     #[test]
     fn the_warning_follows_the_command_and_the_result_is_the_commands() {
         const COMMAND_RESULT: &str = "synced";

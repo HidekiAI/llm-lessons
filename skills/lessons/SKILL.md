@@ -11,7 +11,8 @@ Use the installed binary (or the `search_lessons` and `record_lesson` MCP tools)
 
 ## Before a task: search
 
-1. Search with the exact error text or two or three keywords: `lessons search "<text>"`.
+1. Search with the exact error text or two or three keywords: `lessons search --by-reminders "<text>"`. The flag
+   ranks first the lessons you were reminded of, so a lesson you keep forgetting is not lost below the limit.
 2. Choose the domains by where you are: at work `--in work,shared`, at home `--in personal,shared`. Without `--in`
    the configured default applies. A machine without a domain's file skips it.
 3. Read the hits as leads, not as truth: check the date and context of the lesson against the present code.
