@@ -615,21 +615,23 @@ register_agent() {
     fi
 }
 
-# Without --mcp, setup registers nothing, and a lessons MCP server an earlier run registered stays in place: setup only
-# logs how to remove it. Detection is read-only and runs directly, not through run_step, so a dry run still reports it.
-# A failed or unexpected detection counts as "not registered": a note is never worth failing setup over.
 # Runs one detection command with stdin closed, stderr dropped and a time bound, so a hung or prompting agent CLI
 # cannot stall setup. perl because macOS has no `timeout`; the alarm survives exec, so SIGALRM kills the command itself.
-# Only the command's stderr is dropped: the timeout warning still reaches the terminal. Prints the command's stdout.
+# The braces also hide the shell's own "Alarm clock" job message; perl's, the command's and that message are dropped,
+# while the timeout warning after them still reaches the terminal. A missing perl reads as "not registered", the safe
+# direction. Prints the command's stdout.
 run_bounded_detection() {
     local detection_status=0
-    perl -e 'alarm shift; exec @ARGV or exit 127' "$mcp_check_timeout_seconds" "$@" </dev/null 2>/dev/null \
+    { perl -e 'alarm shift; exec @ARGV or exit 127' "$mcp_check_timeout_seconds" "$@" </dev/null; } 2>/dev/null \
         || detection_status=$?
     [[ $detection_status -ne $EXIT_TIMED_OUT ]] \
         || log_step "WARNING: '$*' gave no answer in ${mcp_check_timeout_seconds}s; treated as not registered"
     return "$detection_status"
 }
 
+# Without --mcp, setup registers nothing, and a lessons MCP server an earlier run registered stays in place: setup only
+# logs how to remove it. Detection is read-only and runs directly, not through run_step, so a dry run still reports it.
+# A failed or unexpected detection counts as "not registered": a note is never worth failing setup over.
 note_existing_mcp_registration() {
     local agent_name="$1" listed_servers removal_hint
     if ! command -v "$agent_name" >/dev/null 2>&1; then
@@ -1086,8 +1088,8 @@ run_bundle_self_test() {
 }
 
 # The checks for note_existing_mcp_registration, run by --test with fake claude and opencode that log their calls. The
-# fake `claude mcp get` exits FAKE_MCP_GET_EXIT, or never answers when it is `hang`; the fake `opencode mcp list` prints
-# FAKE_MCP_LIST. The checks shorten the time bound to 1 second. Called from
+# fake `claude mcp get` exits FAKE_MCP_GET_EXIT; the fake `opencode mcp list` prints FAKE_MCP_LIST. Either one never
+# answers when its value is `hang`. The checks shorten the time bound to 1 second. Called from
 # run_self_test, whose check_equal and failure count it uses.
 run_mcp_note_self_test() {
     local test_root fake_bin first_note second_note
@@ -1097,7 +1099,7 @@ run_mcp_note_self_test() {
     fake_bin="$test_root/fake-bin"
     mkdir -p "$fake_bin"
     printf '#!/bin/sh\necho "claude $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp get" ] && { [ "${FAKE_MCP_GET_EXIT:-1}" = hang ] && exec sleep 30; exit "${FAKE_MCP_GET_EXIT:-1}"; }\nexit 0\n' "$test_root" >"$fake_bin/claude"
-    printf '#!/bin/sh\necho "opencode $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp list" ] && printf "%%s\\n" "$FAKE_MCP_LIST"\nexit 0\n' "$test_root" >"$fake_bin/opencode"
+    printf '#!/bin/sh\necho "opencode $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp list" ] && { [ "$FAKE_MCP_LIST" = hang ] && exec sleep 30; printf "%%s\\n" "$FAKE_MCP_LIST"; }\nexit 0\n' "$test_root" >"$fake_bin/opencode"
     chmod +x "$fake_bin/claude" "$fake_bin/opencode"
     fn_note_output() { # agent, get-exit, list-text, dry-run, PATH: prints the note lines without their time prefix, then the status
         ( FAKE_MCP_GET_EXIT="$2" FAKE_MCP_LIST="$3" PATH="$5" dry_run="$4" mcp_check_timeout_seconds=1 \
@@ -1119,8 +1121,16 @@ run_mcp_note_self_test() {
     check_equal "mcp note: only the whole name lessons counts in the opencode list, after a status glyph too" "0 0 1" \
         "$(fn_note_output opencode 1 'my-lessons  /bin/x' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:') $(fn_note_output opencode 1 'lessons-x  /bin/x' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:') $(fn_note_output opencode 1 '  * lessons connected' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:')"
     first_note="$(fn_note_output claude hang '' false "$fake_bin:/usr/bin:/bin")"
-    check_equal "mcp note: a claude check that never answers is cut off and logged, with no note and status 0" "1 0 status 0" \
-        "$(grep -cF "WARNING: 'claude mcp get lessons' gave no answer in 1s" <<<"$first_note") $(grep -c '^note:' <<<"$first_note") $(tail -n 1 <<<"$first_note")"
+    second_note="$(fn_note_output opencode 1 hang false "$fake_bin:/usr/bin:/bin")"
+    check_equal "mcp note: a check that never answers is cut off and logged, with no note, no shell job line and status 0" \
+        "claude 1 0 0 status 0|opencode 1 0 0 status 0" \
+        "$(for agent_note in "claude:$first_note" "opencode:$second_note"; do
+            printf '%s %s %s %s %s|' "${agent_note%%:*}" \
+                "$(grep -cF "WARNING: '${agent_note%%:*} mcp " <<<"${agent_note#*:}")" \
+                "$(grep -c '^note:' <<<"${agent_note#*:}")" \
+                "$(grep -c 'Alarm clock' <<<"${agent_note#*:}")" \
+                "$(tail -n 1 <<<"${agent_note#*:}")"
+        done | sed 's/|$//')"
     rm -f "$test_root/calls.log"
     check_equal "mcp note: an agent that is not installed is logged as skipped, with no note and no call" "skip claude MCP check: not installed status 0 0" \
         "$(fn_note_output claude 0 '' false /usr/bin:/bin | tr '\n' ' ')$(cat "$test_root/calls.log" 2>/dev/null | wc -l | tr -d ' ')"
