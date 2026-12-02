@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs `lessons`, creates the chosen DB files, sets up their sync, and registers the MCP server with coding agents.
+# Installs `lessons`, creates the chosen DB files, sets up their sync, and gives agents the CLI skill (MCP with --mcp).
 #
-#   scripts/setup.sh --domains work,shared [--agents opencode,claude] [--no-skills] [--dry-run]
+#   scripts/setup.sh --domains work,shared [--agents opencode,claude] [--mcp] [--no-skills] [--dry-run]
 #                    [--remote URL --ssh-key PATH [--update live|on-demand] [--pull-every-minutes N] | --no-sync]
 #   scripts/setup.sh --test        # run this script's own checks; touches only temp dirs
 #
@@ -49,6 +49,8 @@ readonly LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/lessons"
 readonly LOG_FILE="$LOG_DIR/setup.log"
 
 dry_run=false
+# Registering the MCP server is opt-in: by default agents reach lessons through the CLI skill and the prompt hook.
+register_mcp=false
 debug=false
 
 log_step() {
@@ -609,6 +611,32 @@ register_agent() {
     fi
 }
 
+# Without --mcp, setup registers nothing, and a lessons MCP server an earlier run registered stays in place: setup only
+# logs how to remove it. Detection is read-only and runs directly, not through run_step, so a dry run still reports it.
+# A failed or unexpected detection counts as "not registered": a note is never worth failing setup over.
+note_existing_mcp_registration() {
+    local agent_name="$1" listed_servers removal_hint
+    if ! command -v "$agent_name" >/dev/null 2>&1; then
+        log_step "skip $agent_name MCP check: not installed"
+        return 0
+    fi
+    case "$agent_name" in
+        claude)
+            claude mcp get "$MCP_SERVER_NAME" </dev/null >/dev/null 2>&1 || return 0 # exit 0 only when registered
+            removal_hint="claude mcp remove $MCP_SERVER_NAME --scope user"
+            ;;
+        opencode)
+            # shortcut: the `opencode mcp list` format is assumed (no registration was at hand to check); confirm it on
+            # the first real registration. Captured first, so an early grep exit cannot fail the pipe under pipefail.
+            listed_servers="$(opencode mcp list </dev/null 2>/dev/null)" || return 0
+            grep -qw -- "$MCP_SERVER_NAME" <<<"$listed_servers" || return 0
+            removal_hint="delete the $MCP_SERVER_NAME entry under mcp in opencode.jsonc (opencode has no mcp remove)"
+            ;;
+        *) return 0 ;;
+    esac
+    log_step "note: $agent_name still has the $MCP_SERVER_NAME MCP server registered; setup leaves it (--mcp registers it). To remove it: $removal_hint"
+}
+
 # The directory `agent_name` loads the skill from: its skills directory plus the skill's own name. Prints one absolute
 # path, or fails for an agent with no skills directory or a base that is not an absolute path.
 skill_install_dir() {
@@ -784,7 +812,10 @@ run_setup() {
             "${domain_names[@]}" || exit "$EXIT_FAILURE"
     fi
     for agent_name in ${agent_names[@]+"${agent_names[@]}"}; do
-        register_agent "$agent_name" "$lessons_binary"
+        case "$register_mcp" in
+            true) register_agent "$agent_name" "$lessons_binary" ;;
+            *) note_existing_mcp_registration "$agent_name" ;;
+        esac
     done
     if [[ "$skip_skills" != true ]]; then
         # The skill goes to every chosen agent, after the MCP registration; --no-skills skips this whole step.
@@ -963,6 +994,8 @@ run_skill_self_test() {
         "$(LC_ALL=C awk '/[\200-\377]/ { count++ } END { print count + 0 }' "$SKILL_SOURCE") $(grep -c -E '/Users/|/home/' "$SKILL_SOURCE" || true)"
     check_equal "usage names --no-skills" "1" \
         "$(sed -n "${USAGE_FIRST_LINE},${USAGE_LAST_LINE}p" "${BASH_SOURCE[0]}" | grep -c -e '--no-skills')"
+    check_equal "usage names --mcp" "1" \
+        "$(sed -n "${USAGE_FIRST_LINE},${USAGE_LAST_LINE}p" "${BASH_SOURCE[0]}" | grep -c -e '\[--mcp\]')"
 }
 
 # The release-zip checks, run by --test: a copy of this script in a temp tree shaped like the unpacked binary zip, run
@@ -990,15 +1023,15 @@ run_bundle_self_test() {
     }
     fn_run_bundle_setup() { # the PATH for the run; setup's output goes to setup-output.txt, its exit status is printed
         HOME="$home_dir" XDG_STATE_HOME="$test_root/state" LESSONS_HOME="$test_root/lessons-home" PATH="$1" \
-            bash "$bundle_root/scripts/setup.sh" --domains shared --agents claude --no-sync --no-skills \
+            bash "$bundle_root/scripts/setup.sh" --domains shared --agents claude --no-sync --no-skills "${@:2}" \
             >"$test_root/setup-output.txt" 2>&1 && echo 0 || echo $?
     }
 
     fn_write_fake_lessons one
-    first_status="$(fn_run_bundle_setup "$home_dir/.local/bin2:$fake_bin:$PATH")" # a lookalike entry must not count as ~/.local/bin
+    first_status="$(fn_run_bundle_setup "$home_dir/.local/bin2:$fake_bin:$PATH" --mcp)" # a lookalike entry must not count as ~/.local/bin
     check_equal "release zip: bin/lessons is installed to ~/.local/bin and cargo is never called" "0 build-one 0" \
         "$first_status $(grep -o 'build one' "$installed_binary" 2>/dev/null | tr ' ' -) $(grep -c '^cargo ' "$test_root/calls.log" 2>/dev/null)"
-    check_equal "release zip: init and the MCP registration use ~/.local/bin/lessons" "1 1" \
+    check_equal "release zip: init and the MCP registration use ~/.local/bin/lessons (with --mcp)" "1 1" \
         "$(grep -cxF "$installed_binary init --domain shared" "$test_root/calls.log" 2>/dev/null) $(grep -cxF "claude mcp add --scope user lessons -- $installed_binary mcp" "$test_root/calls.log" 2>/dev/null)"
     check_equal "release zip: ~/.local/bin missing from PATH is warned about, with the line to add" "1 1" \
         "$(grep -c '\.local/bin is not on PATH' "$test_root/setup-output.txt") $(grep -cF 'export PATH="$HOME/.local/bin:$PATH"' "$test_root/setup-output.txt")"
@@ -1022,6 +1055,51 @@ run_bundle_self_test() {
     fn_run_bundle_setup "$fake_bin:$PATH" >/dev/null # fails after cargo, at init, as above
     check_equal "bin/lessons not executable: setup calls cargo install" "1" \
         "$(grep -cxF "cargo install --locked --path $bundle_root" "$test_root/calls.log" 2>/dev/null)"
+
+    # MCP is opt-in: a run without --mcp registers nothing, and --mcp --dry-run only logs the registration.
+    rm -rf "${bundle_root:?}/bin" "${test_root:?}/calls.log"
+    fn_write_fake_lessons four
+    fn_run_bundle_setup "$home_dir/.local/bin:$fake_bin:$PATH" >/dev/null
+    check_equal "no --mcp: no MCP registration is run" "0" \
+        "$(grep -c 'claude mcp add' "$test_root/calls.log" 2>/dev/null)"
+    rm -f "${test_root:?}/calls.log"
+    fn_run_bundle_setup "$home_dir/.local/bin:$fake_bin:$PATH" --mcp --dry-run >/dev/null
+    check_equal "--mcp --dry-run: the registration is logged, not run" "1 0" \
+        "$(grep -c 'run: claude mcp add --scope user lessons' "$test_root/setup-output.txt") $(cat "$test_root/calls.log" 2>/dev/null | grep -c 'claude mcp add')"
+}
+
+# The checks for note_existing_mcp_registration, run by --test with fake claude and opencode that log their calls. The
+# fake `claude mcp get` exits FAKE_MCP_GET_EXIT; the fake `opencode mcp list` prints FAKE_MCP_LIST. Called from
+# run_self_test, whose check_equal and failure count it uses.
+run_mcp_note_self_test() {
+    local test_root fake_bin first_note second_note
+    test_root="$(mktemp -d "${TMPDIR:-/tmp}/lessons-setup-mcp.XXXXXX")"
+    # shellcheck disable=SC2064 # expand test_root now: it is local and gone when the trap runs
+    trap "rm -rf '$test_root'" RETURN
+    fake_bin="$test_root/fake-bin"
+    mkdir -p "$fake_bin"
+    printf '#!/bin/sh\necho "claude $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp get" ] && exit "${FAKE_MCP_GET_EXIT:-1}"\nexit 0\n' "$test_root" >"$fake_bin/claude"
+    printf '#!/bin/sh\necho "opencode $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp list" ] && printf "%%s\\n" "$FAKE_MCP_LIST"\nexit 0\n' "$test_root" >"$fake_bin/opencode"
+    chmod +x "$fake_bin/claude" "$fake_bin/opencode"
+    fn_note_output() { # agent, get-exit, list-text, dry-run, PATH: prints the note lines without their time prefix, then the status
+        ( FAKE_MCP_GET_EXIT="$2" FAKE_MCP_LIST="$3" PATH="$5" dry_run="$4" note_existing_mcp_registration "$1" ) 2>&1 \
+            | sed 's/^\[[^]]*\] //'
+        echo "status ${PIPESTATUS[0]}"
+    }
+
+    first_note="$(fn_note_output claude 0 '' true "$fake_bin:/usr/bin:/bin")"
+    second_note="$(fn_note_output claude 0 '' true "$fake_bin:/usr/bin:/bin")"
+    check_equal "mcp note: a claude registration is noted with its remove command, under --dry-run" "1 1 status 0" \
+        "$(grep -c '^note: claude still has the lessons MCP server registered' <<<"$first_note") $(grep -cF 'To remove it: claude mcp remove lessons --scope user' <<<"$first_note") $(tail -n 1 <<<"$first_note")"
+    check_equal "mcp note: a second run prints the same note, and nothing is removed" "same 0" \
+        "$([[ "$first_note" == "$second_note" ]] && echo same || echo differs) $(grep -c 'mcp remove' "$test_root/calls.log")"
+    check_equal "mcp note: detection exiting 1 or 2 gives no note and status 0, under --dry-run too" "status 0|status 0|status 0" \
+        "$(fn_note_output claude 1 '' false "$fake_bin:/usr/bin:/bin")|$(fn_note_output claude 2 '' false "$fake_bin:/usr/bin:/bin")|$(fn_note_output claude 1 '' true "$fake_bin:/usr/bin:/bin")"
+    check_equal "mcp note: opencode listing lessons is noted with the opencode.jsonc hint; an empty list gives none" "1 status 0" \
+        "$(fn_note_output opencode 1 'lessons  /bin/lessons mcp' false "$fake_bin:/usr/bin:/bin" | grep -c 'opencode.jsonc') $(fn_note_output opencode 1 '' false "$fake_bin:/usr/bin:/bin")"
+    rm -f "$test_root/calls.log"
+    check_equal "mcp note: an agent that is not installed is logged as skipped, with no note and no call" "skip claude MCP check: not installed status 0 0" \
+        "$(fn_note_output claude 0 '' false /usr/bin:/bin | tr '\n' ' ')$(cat "$test_root/calls.log" 2>/dev/null | wc -l | tr -d ' ')"
 }
 
 # The sync-configuration checks, run by --test with piped answers in throwaway LESSONS_HOME dirs.
@@ -1268,6 +1346,7 @@ run_self_test() {
         "$(check_platform Linux 5.15-microsoft-standard-WSL2 Debian /mnt/c/Users/u/.lessons 2>&1 | grep -c 'Windows drive') $(check_platform Linux 5.15-microsoft-standard-WSL2 Debian /mnt/c 2>&1 | grep -c 'Windows drive') $(check_platform Linux 5.15-microsoft-standard-WSL2 Debian /home/u/.lessons 2>&1 | grep -c 'Windows drive')"
     run_skill_self_test
     run_bundle_self_test
+    run_mcp_note_self_test
     run_sync_self_test
     if [[ "$failures" -eq 0 ]]; then
         printf 'setup self-test: all checks passed\n'
@@ -1311,6 +1390,10 @@ main() {
                 ;;
             --no-skills)
                 skip_skills=true
+                shift
+                ;;
+            --mcp)
+                register_mcp=true
                 shift
                 ;;
             --dry-run)
