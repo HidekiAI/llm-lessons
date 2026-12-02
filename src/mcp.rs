@@ -808,7 +808,8 @@ mod tests {
 
     #[test]
     fn raw_search_skips_the_bar_and_ranks_by_reminders() {
-        const RAW_QUERY: &str = "registry OR vault";
+        // FTS5 prefix syntax: only a query passed through unchanged matches "registry".
+        const RAW_QUERY: &str = "regis* OR vault";
         let lessons_home = ranking_home();
         let reminded_id: String = add_shared(
             lessons_home.path(),
@@ -819,7 +820,7 @@ mod tests {
         );
         assert!(
             mcp_search_ids(lessons_home.path(), json!({ "query": RAW_QUERY })).is_empty(),
-            "tripwire: as plain text the lesson shares one of two words and fails the bar"
+            "tripwire: as plain text the prefix is lost and no word is shared with the lesson"
         );
         assert_eq!(
             mcp_search_ids(
