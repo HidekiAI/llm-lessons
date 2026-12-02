@@ -215,7 +215,7 @@ fn tool_definitions(enabled_domains: &[Domain]) -> Value {
     json!([
         {
             "name": "search_lessons",
-            "description": "Search past lessons (problem, cause, fix, failed attempts) by keywords or pasted error text.",
+            "description": "Search past lessons (problem, cause, fix, failed attempts) by keywords or pasted error text. Weak matches are dropped; lessons the user often had to remind you of rank first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -349,10 +349,9 @@ fn search_lessons(lessons_home: &Path, arguments: SearchArguments) -> Result<Str
         .domains
         .unwrap_or_else(|| mcp_config.domains.clone());
     refuse_unlisted(&domains, &mcp_config.domains)?;
-    let fts_query: Option<String> = if arguments.raw {
-        Some(arguments.query.clone()) // the plain text is still needed below, for the relevance bar
-    } else {
-        query::fts_query_from_text(&arguments.query)
+    let fts_query: Option<String> = match arguments.raw {
+        true => Some(arguments.query.clone()), // the plain text is still needed below, for the relevance bar
+        false => query::fts_query_from_text(&arguments.query),
     };
     let hits: Vec<SearchHit> = match &fts_query {
         Some(fts_query) => hook::search_by_reminders(
