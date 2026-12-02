@@ -7,7 +7,7 @@ the MCP half of #19. Evidence in [the detail doc](PLAN-2026-12-01-cli-first-mcp-
 
 ## Status
 
-Status 2026-12-01: plan gated 95/100 (iteration 2), no code. Branch `feat/cli-first-mcp-opt-in`. #19 stays open until #33
+Status 2026-12-01: plan gated 95/100 (iteration 2); S0-S4 done, S5 (review, push) in progress. Branch `feat/cli-first-mcp-opt-in`. #19 stays open until #33
 lands (D3). Current step: S0.
 
 ## Requirements
@@ -88,11 +88,11 @@ commit hash.
 
 | Step | Status | Evidence | Read first | STOP if |
 |---|---|---|---|---|
-| S0 | todo | | this plan, detail doc Premises | `git status` is dirty or the branch is not `feat/cli-first-mcp-opt-in` |
-| S1 | todo | | Design, `mcp.rs:344-365`, `hook.rs:157-178` | S0 is not done |
-| S2 | todo | | Design table, `setup.sh:572-610`, `setup.sh:786-788`, `setup.sh:1001-1002` | S1 is not done |
-| S3 | todo | | `SKILL.md`, `main.rs:839-844` | S2 is not done |
-| S4 | todo | | `README.md:37`, `113-120`, `318` | S3 is not done |
+| S0 | done | baseline: cargo 296, 41, 2, 2, 5 passed; `setup.sh --test` 79 PASS, 0 FAIL | this plan, detail doc Premises | `git status` is dirty or the branch is not `feat/cli-first-mcp-opt-in` |
+| S1 | done | `586a415`; `cargo test mcp::` 23 passed (6 new); 6 mutations red | Design, `mcp.rs:344-365`, `hook.rs:157-178` | S0 is not done |
+| S2 | done | `49e9109`; `setup.sh --test` 87 PASS, 0 FAIL; 10 mutations red (two first stayed green, closed by a dry-run no-note case and a logged skip) | Design table, `setup.sh:572-610`, `setup.sh:786-788`, `setup.sh:1001-1002` | S1 is not done |
+| S3 | done | `1fb9142`; `cargo test skill_` 2 passed; mutation red; `grep -ci mcp SKILL.md` 0 | `SKILL.md`, `main.rs:839-844` | S2 is not done |
+| S4 | done | `2fd0193`; `--mcp` at README 37, 115 and 320 row; `without a shell tool` 1 | `README.md:37`, `113-120`, `318` | S3 is not done |
 | S5 | todo | | all Evidence above | any step is not done |
 
 ## Standing constraints
