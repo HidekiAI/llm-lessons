@@ -1,13 +1,13 @@
 ---
 name: lessons
-description: 'Search the lessons database before debugging or starting a task, and record a lesson when a problem is solved. Use at the start of any debugging, error, build or CI failure, "why is this failing" or "have we seen this before" task; before repeating an approach that failed once; and whenever a problem is resolved, a root cause is found, or an approach is ruled out. Also use when asked to "add a lesson", "record this", "search lessons", "check the db", or after any post-mortem. Wraps the `lessons` CLI (and the same tools if the lessons MCP server is registered).'
+description: 'Search the lessons database before debugging or starting a task, and record a lesson when a problem is solved. Use at the start of any debugging, error, build or CI failure, "why is this failing" or "have we seen this before" task; before repeating an approach that failed once; and whenever a problem is resolved, a root cause is found, or an approach is ruled out. Also use when asked to "add a lesson", "record this", "search lessons", "check the db", or after any post-mortem. Wraps the `lessons` CLI.'
 ---
 
 # Lessons
 
 `lessons` is the owner's post-mortem database: problems, root causes, fixes and the attempts that did NOT work,
 kept in SQLite files per domain (`work`, `personal`, `shared`) under `$LESSONS_HOME` (default `~/.lessons/`).
-Use the installed binary (or the `search_lessons` and `record_lesson` MCP tools). Never open the `.db` with `sqlite3`.
+Use the installed `lessons` binary. Never open the `.db` with `sqlite3`.
 
 ## Before a task: search
 

@@ -843,6 +843,13 @@ mod tests {
         assert!(SKILL_TEXT.contains("lessons search --by-reminders"));
     }
 
+    /// Agents reach lessons through the CLI by default; the MCP server is opt-in, so the skill must not send them to it.
+    #[test]
+    fn skill_names_the_cli_only() {
+        const SKILL_TEXT: &str = include_str!("../skills/lessons/SKILL.md");
+        assert!(!SKILL_TEXT.to_lowercase().contains("mcp"));
+    }
+
     #[test]
     fn the_warning_follows_the_command_and_the_result_is_the_commands() {
         const COMMAND_RESULT: &str = "synced";
