@@ -7,7 +7,7 @@ the MCP half of #19. Evidence in [the detail doc](PLAN-2026-12-01-cli-first-mcp-
 
 ## Status
 
-Status 2026-12-01: plan written, not gated, no code. Branch `feat/cli-first-mcp-opt-in`. #19 stays open until #33
+Status 2026-12-01: plan gated 95/100 (iteration 2), no code. Branch `feat/cli-first-mcp-opt-in`. #19 stays open until #33
 lands (D3). Current step: S0.
 
 ## Requirements

@@ -67,7 +67,7 @@ by `include_str!`. Counts and marks are named `const`s (`tests/no_magic_numbers.
 | C2 | `--mcp` run: exactly one `claude mcp add --scope user lessons -- <bin> mcp` (the old bundle check, moved); with `--mcp --dry-run` it logs `run: claude mcp add ...` and the fake log has no add | D1, T7 | ignore the flag (never register) |
 | C3 | default run under `--dry-run`, run twice, fake `claude mcp get` exits 0: each run prints the same single note naming `claude mcp remove lessons --scope user`, exit 0, no `mcp remove` in the call log | D2, T6 | run the remove command; drop the note; route detection through `run_step` (dry run would skip it); make the note write state so run 2 differs |
 | C4 | detection did not say registered (fake `mcp get` exits 1, and again exits 2): no note, setup exits 0 | D2 | log the note whatever the detection says; drop the failure guard so `set -e` aborts |
-| C5 | opencode: fake `opencode mcp list` prints a line with `lessons`: note names `opencode.jsonc`, no remove call; prints nothing: no note | D2, T6 | detection always true; run a remove |
+| C5 | opencode: fake `opencode mcp list` prints a line with `lessons`: note names `opencode.jsonc`, no remove call; prints nothing: no note. The fake encodes an assumed `opencode mcp list` format (UNVERIFIED), so this proves only that code and fake agree; confirm on the first real opencode registration | D2, T6 | detection always true; run a remove |
 | C6 | an agent that is not installed (bare `PATH`) gets no note and no call | D2 | drop the `command -v` guard |
 | C7 | usage text names `--mcp` (as "usage names --no-skills" does) | T1 | remove `--mcp` from the usage lines |
 | K1 `skill_names_the_cli_only` (`main.rs`) | the lowercased `SKILL.md` text contains no `mcp` | T2 | re-add "MCP" to line 10 |
@@ -142,5 +142,14 @@ All lines are INHERITED, author HidekiAI-WORK (`git blame --date=short`, 2026-12
 
 ## Plan gate
 
-Not yet run. D4 requires it: an independent agent scores the plan against #33 and the rubric in
-`plan-ticket-gate`; scores and findings go here.
+Passed 2026-12-01 at iteration 2 (pass 90), one evaluator for both rounds.
+
+- Iteration 1: 88/100 (Traceability 32/35, Coverage 23/25, Minimality 11/15, Grounding 9/10, Provenance 13/15). No
+  CRITICAL, no UNCOVERED. Fixed in `e82635f`: D3 traced to the #19 plan D9 with the rejected alternative named; setup
+  checks merged from ten to seven; install.sh passthrough MEASURED; agent-loop cite corrected to `setup.sh:786-788`;
+  per-line blame added; the decision to leave #4 open recorded as D5.
+- Iteration 2: 95/100 (Traceability 34/35, Coverage 25/25, Minimality 13/15, Grounding 9/10, Provenance 14/15). No
+  CRITICAL, no UNCOVERED, no false MEASURED claim in 11 spot-checks. Residual items: the C5 fake-format limit (now
+  stated in C5); M6 is optional (kept); no blame row for `SKILL.md:3,10` and the README lines beyond `8e7c99e`.
+- Gate findings are not filed as issues: @me chose that for #19 on 2026-12-01, and the same applies here unless
+  @me says otherwise.
