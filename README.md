@@ -34,7 +34,7 @@ The binary zip installs `lessons` to `~/.local/bin/lessons`. If `~/.local/bin` i
 ### From a clone
 
 ```sh
-scripts/setup.sh --domains work,shared --agents opencode,claude   # all of the below, plus MCP registration and the `lessons` skill
+scripts/setup.sh --domains work,shared --agents opencode,claude   # all of the below, plus the `lessons` skill; add --mcp to register the MCP server too
 ```
 
 Or by hand:
@@ -110,7 +110,9 @@ On an unfamiliar error, run `lessons search '<error text>' --format json` before
 
 `--format json` output and `add --json -` input are the stable contract for agents.
 
-### MCP server
+### MCP server (optional)
+
+Agents use the `lessons` CLI by default: the shipped skill runs `lessons search --by-reminders` and `lessons add`, and the prompt hook runs the binary. The CLI reads every domain file, needs no reconnect after an upgrade, and adds no tool schemas to the session. The MCP server is the alternative for agents without a shell tool: `scripts/setup.sh --mcp` registers it. Without `--mcp`, setup registers nothing and leaves an earlier registration in place; it logs a note with the command that removes it (opencode has no remove command, so the note says to delete the `lessons` entry under `mcp` in `opencode.jsonc`).
 
 `lessons mcp` serves two tools over stdio to any MCP client: `search_lessons` and `record_lesson`. Two only, on purpose: every tool's schema is loaded into the agent's context. Both refuse domains not listed in `[mcp] domains`, and their schemas offer only the listed ones, each once (no tool at all if the list is empty). A `config.toml` that does not load makes `tools/list` fail with a JSON-RPC error that carries the parse message.
 
@@ -315,7 +317,7 @@ No: no rows are cached in the prompt, and the DB never enters it whole. The DB s
 | Path | What reaches the agent | Bound |
 |---|---|---|
 | Prompt hook (`lessons hook user-prompt-submit`) | lessons that pass the relevance filter (four shared ordinary words, or one identifier-like term), one block each: the first line of its title, problem, root cause, fix and failed tries | `max_results` lessons (default 5), each line cut at 300 characters, the whole output cut at 8,000 characters |
-| MCP `search_lessons` | the matching lessons as JSON, every field in full, only when the agent calls the tool | `limit` lessons, default `max_results` (5); no character cap |
+| MCP `search_lessons` (with `--mcp`) | the matching lessons as JSON, every field in full, only when the agent calls the tool; ranked like `--by-reminders` (relevant ones only, most reminded first) | `limit` lessons, default `max_results` (5); no character cap |
 | CLI `lessons search` | matching lessons by search score, every field in full, only when run; `--by-reminders` (which the skill passes) keeps the relevant ones and ranks by `bypassed` count, then newest reminder | `--limit` lessons, default 10; no character cap |
 
 Only the hook adds text to the prompt on its own, and a prompt that matches nothing gets nothing added (see the prompt hook section for why chat prompts and one-word prompts match nothing). Its size depends on its caps, not on how many lessons the files hold: 50 lessons or 50,000 add at most 8,000 characters, about 2,000 tokens at the common rule of thumb of 4 characters per token (an estimate; tokenizers differ). MCP and the CLI cap the number of lessons, not their length, so a lesson with a long fix returns the whole fix; the agent sees that output only when it asked for it.
