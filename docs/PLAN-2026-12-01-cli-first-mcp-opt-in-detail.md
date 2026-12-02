@@ -19,7 +19,7 @@ MEASURED at HEAD `4c6232b` on 2026-12-01 unless stated.
 - MEASURED `src/hook.rs:157-178` `pub(crate) fn search_by_reminders(opened, search_text, fts_query, raw, limit) ->
   Result<Vec<SearchHit>>`: `reminder_pool` with a saturating pool, the D5 bar `MIN_SHARED_WEIGHT.min(query_weight(..))`
   (skipped when `raw`), `sort_by_reminders`, `truncate(limit)`; no repo boost. Its tests: `hook.rs:896-960`.
-- MEASURED `scripts/setup.sh`: `register_agent` (`:595-610`) is called for every chosen agent (`:785-787`) with no flag;
+- MEASURED `scripts/setup.sh`: `register_agent` (`:595-610`) is called for every chosen agent (`:786-788`) with no flag;
   `agent_register_command` (`:574-584`) builds `opencode mcp add --global lessons -- <bin> mcp` and `claude mcp add
   --scope user lessons -- <bin> mcp`; a failed registration only warns (`:606-609`). `dry_run` and `debug` are file-level
   globals (`:51-52`); the usage text is the comment lines 2-11 (`USAGE_FIRST_LINE=2`, `USAGE_LAST_LINE=11`, `:45-46`).
@@ -35,9 +35,7 @@ MEASURED at HEAD `4c6232b` on 2026-12-01 unless stated.
   `opencode mcp list` can hang on a health check. The note therefore treats a failing or empty detection as "not
   registered". MEASURED on this host only: `$HOME/.config/opencode/opencode.jsonc:30` has a top-level `"mcp"` key
   holding a `lessons` entry (`command: ["lessons","mcp"]`), the shape the removal hint names.
-- MEASURED `install.sh:147`: `exec bash "$INSTALL_ROOT/scripts/setup.sh" ${setup_args[@]+...}`, so extra flags reach setup.
-  UNVERIFIED: that `install.sh`'s own argument loop (`install.sh:126`) lets an unknown flag such as `--mcp` through; S2
-  runs `bash install.sh --test` and one dry run with `--mcp` to settle it (not a code change unless it fails).
+- MEASURED `install.sh:126-130`: the loop sends every argument except `--install-depends` to `setup_args`; `install.sh:147` execs `scripts/setup.sh` with them. So `--mcp` passes through and `install.sh` is not changed.
 - MEASURED `src/main.rs:839-844`: one `skill_` test, `skill_tells_agents_to_search_by_reminders` (`include_str!`).
 - MEASURED `skills/lessons/SKILL.md`: `mcp` appears on line 3 ("and the same tools if the lessons MCP server is
   registered") and line 10 ("or the `search_lessons` and `record_lesson` MCP tools"); no other line.
@@ -66,15 +64,12 @@ by `include_str!`. Counts and marks are named `const`s (`tests/no_magic_numbers.
 | M5 `search_has_no_current_repo_boost` | lesson X (count 0, `context` = the test's current directory, computed at run time) and Y (count 2, other context): Y first | T9 | partition the hits on `context == current_dir` after the call |
 | M6 `search_repeated_in_one_session_returns_the_same_list` | the same `search_lessons` call twice in one `exchange` returns identical text | D3 (back-to-back) | make `search_lessons` bump `bypassed` of its hits |
 | C1 | default run (no `--mcp`), fake `claude`: no `claude mcp add` in the call log | D1, T1 | call `register_agent` unconditionally |
-| C2 | `--mcp` run: exactly one `claude mcp add --scope user lessons -- <bin> mcp` (the old bundle check, moved) | D1, T7 | ignore the flag (never register) |
-| C3 | default run, fake `claude mcp get` exits 0: one note naming `claude mcp remove lessons --scope user`; the call log has no `mcp remove` | D2, T6 | run the remove command; drop the note |
-| C4 | default run, fake `mcp get` exits 1: no note (known-false input for C3) | D2 | log the note whatever the detection says |
+| C2 | `--mcp` run: exactly one `claude mcp add --scope user lessons -- <bin> mcp` (the old bundle check, moved); with `--mcp --dry-run` it logs `run: claude mcp add ...` and the fake log has no add | D1, T7 | ignore the flag (never register) |
+| C3 | default run under `--dry-run`, run twice, fake `claude mcp get` exits 0: each run prints the same single note naming `claude mcp remove lessons --scope user`, exit 0, no `mcp remove` in the call log | D2, T6 | run the remove command; drop the note; route detection through `run_step` (dry run would skip it); make the note write state so run 2 differs |
+| C4 | detection did not say registered (fake `mcp get` exits 1, and again exits 2): no note, setup exits 0 | D2 | log the note whatever the detection says; drop the failure guard so `set -e` aborts |
 | C5 | opencode: fake `opencode mcp list` prints a line with `lessons`: note names `opencode.jsonc`, no remove call; prints nothing: no note | D2, T6 | detection always true; run a remove |
-| C6 | back-to-back: the default run twice (registered fake) gives the same single note each time, exit 0, no remove; `--mcp` twice with the second `mcp add` failing: exit 0 and one `WARNING: registering with claude failed` | D2, T1 | make the note write state (a marker file) so the second run differs; make a failed add abort |
-| C7 | detection fails (fake `mcp get` exits 2): setup exits 0 and logs no note | D2 | drop the failure guard so `set -e` aborts |
-| C8 | `--dry-run`: default run still prints the note; `--mcp --dry-run` logs `run: claude mcp add ...` and the fake log has no add | D2, D1 | route detection through `run_step` |
-| C9 | an agent that is not installed (bare `PATH`) gets no note and no call | D2 | drop the `command -v` guard |
-| C10 | usage text names `--mcp` (as "usage names --no-skills" does) | T1 | remove `--mcp` from the usage lines |
+| C6 | an agent that is not installed (bare `PATH`) gets no note and no call | D2 | drop the `command -v` guard |
+| C7 | usage text names `--mcp` (as "usage names --no-skills" does) | T1 | remove `--mcp` from the usage lines |
 | K1 `skill_names_the_cli_only` (`main.rs`) | the lowercased `SKILL.md` text contains no `mcp` | T2 | re-add "MCP" to line 10 |
 
 README (S4) has no executable test: it is prose, guarded by the grep commands in the plan's "Done when". A mutation
@@ -85,17 +80,17 @@ Test classes (testing.md):
 - Race: not forced. `serve` handles one line at a time per process (`mcp.rs:37-70`); the one two-statement window in
   `reminder_pool` was accepted in the #19 plan (its D6) and is unchanged here. Two concurrent `setup.sh` runs would race
   inside the agent's own CLI and config file, which that CLI owns; setup holds no shared row or file of its own for this.
-- Back-to-back repeat: M6 (MCP) and C6 (setup, both the default and the `--mcp` path, including a failing second add).
+- Back-to-back repeat: M6 (MCP) and C3 (setup, the note path run twice).
   Repeat-after-refusal: `refuse_unlisted` is unchanged and its test (`personal_is_refused_for_search_and_record...`)
   stays; setup has no refusal for this flag.
 - Non-determinism: M1-M5 use distinct counts (0 versus 2), never equal-count ties, because `bump_bypassed` stamps the
   clock at one-second resolution and equal stamps would depend on timing. M5 computes its directory at run time. The
   setup checks pin every outcome with fakes (exit codes, printed lines); the log timestamps are never asserted.
-- Layer: M1-M6 are unit tests over the real JSON-RPC handler (no wire needed); C1-C10 are script-level with fake
+- Layer: M1-M6 are unit tests over the real JSON-RPC handler (no wire needed); C1-C7 are script-level with fake
   agent CLIs (a real `claude` or `opencode` would touch the owner's config, so no E2E); K1 is a text check.
 - Falsifiability: run every mutation of this table. Copy the file to scratch first, mutate, restore, `cmp` (never
   `git checkout`, lesson `01M73C5A3DSERA258TJ526DE6X`). Run the unmutated baseline first and classify a failure with
-  `grep 'error\[E'` (lesson `01M75XD5FNQ6XC91E9Z93MK3NF`). For C1-C10 assert the failing layer's own message as well as
+  `grep 'error\[E'` (lesson `01M75XD5FNQ6XC91E9Z93MK3NF`). For C1-C7 assert the failing layer's own message as well as
   the outcome (lesson `01M75R9PF85KKTJMYT0X2YGK87`). Name each test's count in Evidence.
 
 ## Provenance
@@ -104,11 +99,15 @@ All lines are INHERITED, author HidekiAI-WORK (`git blame --date=short`, 2026-12
 
 | Lines the plan changes | Blame |
 |---|---|
-| `setup.sh:2-11` header and usage | `1f17df9` 2026-11-10 (add setup.sh), `6ce4dcf` 2026-11-11, `8e7c99e` 2026-11-12 |
+| `setup.sh:2` header sentence, `setup.sh:4` usage line (the only two lines S2 edits in 2-11) | `6ce4dcf` 2026-11-11 (line 2), `8e7c99e` 2026-11-12 (line 4) |
 | `setup.sh:572-610` register command and `register_agent` | `1f17df9` 2026-11-10 |
-| `setup.sh:785-787` agent loop | `1f17df9`, `6ce4dcf`, `8e7c99e` (the nine lines around it) |
+| `setup.sh:51` (`register_mcp=false` goes beside it) | `1f17df9` 2026-11-10 (`dry_run=false`) |
+| `setup.sh:786-788` agent loop | `1f17df9` 2026-11-10, all three lines (`:789` after it is `8e7c99e`, untouched) |
+| `setup.sh:1312-1315` `--no-skills` arm (new `--mcp` arm goes beside it) | `8e7c99e` 2026-11-12 |
 | `setup.sh:1001-1002` bundle check | `1136698` 2026-11-19 (release zip binary) |
 | `setup.sh:1249-1252` register-command checks (unchanged) | `1f17df9`, `8f1d9db` 2026-11-10 |
+| `src/main.rs:839-844` (new test K1 goes beside it; the existing test is not changed) | `aa2ea3b` 2026-12-01 (the #19 skill test) |
+| `install.sh:126-130`, `:147` (read only, NOT changed) | `5fd1917` 2026-11-19 |
 | `src/mcp.rs:344-365` `search_lessons` | `6190ca5` 2026-11-10 (serve search_lessons), `8f1d9db` 2026-11-10 (review fixes) |
 | `skills/lessons/SKILL.md:3,10`; `README.md:37` | `8e7c99e` 2026-11-12 (install the skill) |
 | `README.md:113-120` | `8cab4ee` 2026-11-10, `2c581ab` 2026-11-12 |
@@ -139,7 +138,7 @@ All lines are INHERITED, author HidekiAI-WORK (`git blame --date=short`, 2026-12
 | skill names the CLI only + K1 (S3) | T2 |
 | README CLI first, MCP alternative, `--mcp`, row 318 (S4) | T3, T4, D1, D2, D3 |
 | bundle check moved to a `--mcp` run (S2) | T1 (the old check asserted default registration) |
-| nothing for #3 (closed) and #4 (Q1) | T5 narrows, no extra work |
+| nothing for #3 (closed) and #4 (left open, D5) | T5 narrows, no extra work |
 
 ## Plan gate
 
