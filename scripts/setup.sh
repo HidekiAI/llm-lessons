@@ -47,10 +47,14 @@ readonly USAGE_LAST_LINE=11
 # A per-user log directory: a fixed name in a shared /tmp could be pre-planted as a symlink.
 readonly LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/lessons"
 readonly LOG_FILE="$LOG_DIR/setup.log"
+# The status of a command killed by SIGALRM: 128 plus signal 14.
+readonly EXIT_TIMED_OUT=142
 
 dry_run=false
 # Registering the MCP server is opt-in: by default agents reach lessons through the CLI skill and the prompt hook.
 register_mcp=false
+# How long a read-only MCP registration check may take; not readonly, so --test can shorten it.
+mcp_check_timeout_seconds=10
 debug=false
 
 log_step() {
@@ -614,6 +618,18 @@ register_agent() {
 # Without --mcp, setup registers nothing, and a lessons MCP server an earlier run registered stays in place: setup only
 # logs how to remove it. Detection is read-only and runs directly, not through run_step, so a dry run still reports it.
 # A failed or unexpected detection counts as "not registered": a note is never worth failing setup over.
+# Runs one detection command with stdin closed, stderr dropped and a time bound, so a hung or prompting agent CLI
+# cannot stall setup. perl because macOS has no `timeout`; the alarm survives exec, so SIGALRM kills the command itself.
+# Only the command's stderr is dropped: the timeout warning still reaches the terminal. Prints the command's stdout.
+run_bounded_detection() {
+    local detection_status=0
+    perl -e 'alarm shift; exec @ARGV or exit 127' "$mcp_check_timeout_seconds" "$@" </dev/null 2>/dev/null \
+        || detection_status=$?
+    [[ $detection_status -ne $EXIT_TIMED_OUT ]] \
+        || log_step "WARNING: '$*' gave no answer in ${mcp_check_timeout_seconds}s; treated as not registered"
+    return "$detection_status"
+}
+
 note_existing_mcp_registration() {
     local agent_name="$1" listed_servers removal_hint
     if ! command -v "$agent_name" >/dev/null 2>&1; then
@@ -622,14 +638,15 @@ note_existing_mcp_registration() {
     fi
     case "$agent_name" in
         claude)
-            claude mcp get "$MCP_SERVER_NAME" </dev/null >/dev/null 2>&1 || return 0 # exit 0 only when registered
+            run_bounded_detection claude mcp get "$MCP_SERVER_NAME" >/dev/null || return 0 # exit 0 only when registered
             removal_hint="claude mcp remove $MCP_SERVER_NAME --scope user"
             ;;
         opencode)
             # shortcut: the `opencode mcp list` format is assumed (no registration was at hand to check); confirm it on
             # the first real registration. Captured first, so an early grep exit cannot fail the pipe under pipefail.
-            listed_servers="$(opencode mcp list </dev/null 2>/dev/null)" || return 0
-            grep -qw -- "$MCP_SERVER_NAME" <<<"$listed_servers" || return 0
+            listed_servers="$(run_bounded_detection opencode mcp list)" || return 0
+            # The name as a whole whitespace-bounded token: `my-lessons` or `lessons-x` is not ours.
+            grep -qE "(^|[[:space:]])$MCP_SERVER_NAME([[:space:]:]|\$)" <<<"$listed_servers" || return 0
             removal_hint="delete the $MCP_SERVER_NAME entry under mcp in opencode.jsonc (opencode has no mcp remove)"
             ;;
         *) return 0 ;;
@@ -818,7 +835,7 @@ run_setup() {
         esac
     done
     if [[ "$skip_skills" != true ]]; then
-        # The skill goes to every chosen agent, after the MCP registration; --no-skills skips this whole step.
+        # The skill goes to every chosen agent, after the MCP registration or note; --no-skills skips this whole step.
         for agent_name in ${agent_names[@]+"${agent_names[@]}"}; do
             # A skill that cannot be installed must not stop the rest of setup (set -e would, on a return of 1).
             install_skill "$agent_name" || log_step "WARNING: no skill installed for $agent_name"
@@ -1069,7 +1086,8 @@ run_bundle_self_test() {
 }
 
 # The checks for note_existing_mcp_registration, run by --test with fake claude and opencode that log their calls. The
-# fake `claude mcp get` exits FAKE_MCP_GET_EXIT; the fake `opencode mcp list` prints FAKE_MCP_LIST. Called from
+# fake `claude mcp get` exits FAKE_MCP_GET_EXIT, or never answers when it is `hang`; the fake `opencode mcp list` prints
+# FAKE_MCP_LIST. The checks shorten the time bound to 1 second. Called from
 # run_self_test, whose check_equal and failure count it uses.
 run_mcp_note_self_test() {
     local test_root fake_bin first_note second_note
@@ -1078,11 +1096,12 @@ run_mcp_note_self_test() {
     trap "rm -rf '$test_root'" RETURN
     fake_bin="$test_root/fake-bin"
     mkdir -p "$fake_bin"
-    printf '#!/bin/sh\necho "claude $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp get" ] && exit "${FAKE_MCP_GET_EXIT:-1}"\nexit 0\n' "$test_root" >"$fake_bin/claude"
+    printf '#!/bin/sh\necho "claude $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp get" ] && { [ "${FAKE_MCP_GET_EXIT:-1}" = hang ] && exec sleep 30; exit "${FAKE_MCP_GET_EXIT:-1}"; }\nexit 0\n' "$test_root" >"$fake_bin/claude"
     printf '#!/bin/sh\necho "opencode $*" >>"%s/calls.log"\n[ "$1 $2" = "mcp list" ] && printf "%%s\\n" "$FAKE_MCP_LIST"\nexit 0\n' "$test_root" >"$fake_bin/opencode"
     chmod +x "$fake_bin/claude" "$fake_bin/opencode"
     fn_note_output() { # agent, get-exit, list-text, dry-run, PATH: prints the note lines without their time prefix, then the status
-        ( FAKE_MCP_GET_EXIT="$2" FAKE_MCP_LIST="$3" PATH="$5" dry_run="$4" note_existing_mcp_registration "$1" ) 2>&1 \
+        ( FAKE_MCP_GET_EXIT="$2" FAKE_MCP_LIST="$3" PATH="$5" dry_run="$4" mcp_check_timeout_seconds=1 \
+            note_existing_mcp_registration "$1" ) 2>&1 \
             | sed 's/^\[[^]]*\] //'
         echo "status ${PIPESTATUS[0]}"
     }
@@ -1097,6 +1116,11 @@ run_mcp_note_self_test() {
         "$(fn_note_output claude 1 '' false "$fake_bin:/usr/bin:/bin")|$(fn_note_output claude 2 '' false "$fake_bin:/usr/bin:/bin")|$(fn_note_output claude 1 '' true "$fake_bin:/usr/bin:/bin")"
     check_equal "mcp note: opencode listing lessons is noted with the opencode.jsonc hint; an empty list gives none" "1 status 0" \
         "$(fn_note_output opencode 1 'lessons  /bin/lessons mcp' false "$fake_bin:/usr/bin:/bin" | grep -c 'opencode.jsonc') $(fn_note_output opencode 1 '' false "$fake_bin:/usr/bin:/bin")"
+    check_equal "mcp note: only the whole name lessons counts in the opencode list, after a status glyph too" "0 0 1" \
+        "$(fn_note_output opencode 1 'my-lessons  /bin/x' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:') $(fn_note_output opencode 1 'lessons-x  /bin/x' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:') $(fn_note_output opencode 1 '  * lessons connected' false "$fake_bin:/usr/bin:/bin" | grep -c '^note:')"
+    first_note="$(fn_note_output claude hang '' false "$fake_bin:/usr/bin:/bin")"
+    check_equal "mcp note: a claude check that never answers is cut off and logged, with no note and status 0" "1 0 status 0" \
+        "$(grep -cF "WARNING: 'claude mcp get lessons' gave no answer in 1s" <<<"$first_note") $(grep -c '^note:' <<<"$first_note") $(tail -n 1 <<<"$first_note")"
     rm -f "$test_root/calls.log"
     check_equal "mcp note: an agent that is not installed is logged as skipped, with no note and no call" "skip claude MCP check: not installed status 0 0" \
         "$(fn_note_output claude 0 '' false /usr/bin:/bin | tr '\n' ' ')$(cat "$test_root/calls.log" 2>/dev/null | wc -l | tr -d ' ')"
