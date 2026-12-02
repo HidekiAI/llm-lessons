@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::db::{self, Domain};
 use crate::store::{self, NewLesson, SearchHit};
-use crate::{config, journal, query};
+use crate::{config, hook, journal, query};
 
 /// Protocol versions this server implements, newest first. A client asking for one of them gets
 /// it back; any other request is answered with the newest, and the client decides whether to stay.
@@ -340,7 +340,9 @@ fn refuse_unlisted(requested_domains: &[Domain], allowed_domains: &[Domain]) -> 
     }
 }
 
-/// Returns the hits as compact JSON, the same shape as `lessons search --format json`.
+/// Returns the hits as compact JSON, the same shape as `lessons search --format json`, ranked like
+/// `lessons search --by-reminders`: lessons the user kept reminding the agent of first, weak text matches dropped.
+/// No current-repo boost: an MCP server has no notion of the agent's working directory.
 fn search_lessons(lessons_home: &Path, arguments: SearchArguments) -> Result<String> {
     let mcp_config = config::load(lessons_home)?.mcp;
     let domains: Vec<Domain> = arguments
@@ -348,16 +350,18 @@ fn search_lessons(lessons_home: &Path, arguments: SearchArguments) -> Result<Str
         .unwrap_or_else(|| mcp_config.domains.clone());
     refuse_unlisted(&domains, &mcp_config.domains)?;
     let fts_query: Option<String> = if arguments.raw {
-        Some(arguments.query)
+        Some(arguments.query.clone()) // the plain text is still needed below, for the relevance bar
     } else {
         query::fts_query_from_text(&arguments.query)
     };
     let hits: Vec<SearchHit> = match &fts_query {
-        Some(fts_query) => store::search_all(
+        Some(fts_query) => hook::search_by_reminders(
             // Strict open: a file that exists but cannot be read is an error naming it, not an empty
             // result the agent would take for "no lessons exist".
             &db::open_existing_domains(lessons_home, &domains)?,
+            &arguments.query,
             fts_query,
+            arguments.raw,
             arguments.limit.unwrap_or(mcp_config.max_results),
         )?,
         None => Vec::new(), // only stopwords or punctuation: nothing to look for
@@ -676,6 +680,198 @@ mod tests {
             serde_json::from_str(tool_text(&search_replies[0])).expect("search result is JSON");
         assert_eq!(hits[0]["bypassed"], BUMP_COUNT, "{hits:?}");
         assert!(hits[0]["last_bypassed_at"].is_string(), "{hits:?}");
+    }
+
+    /// Reminder bumps for the reminded lesson: more than one, and never equal to the other lessons' 0, so no
+    /// test depends on two stamps falling in the same clock second.
+    const REMINDED_BUMPS: i64 = 2;
+    /// The words the ranking fixtures share with the query.
+    const RANKING_QUERY: &str = "registry token rotation expired";
+
+    /// Adds a shared lesson, bumps it `bump_count` times, and returns its id. Three unrelated lessons are added
+    /// once per home by `ranking_home`, so the query words are not in every lesson (bm25 flattens such words).
+    fn add_shared(
+        lessons_home: &Path,
+        title: &str,
+        problem: &str,
+        context: Option<&str>,
+        bump_count: i64,
+    ) -> String {
+        let shared_conn: rusqlite::Connection =
+            db::open(&Domain::Shared.file_path(lessons_home), OpenMode::Existing)
+                .expect("open shared");
+        let lesson_id: String = store::insert(
+            &shared_conn,
+            &NewLesson {
+                title: title.into(),
+                problem: problem.into(),
+                context: context.map(str::to_string),
+                ..NewLesson::default()
+            },
+        )
+        .expect("insert");
+        (0..bump_count).for_each(|_bump| {
+            store::bump_bypassed(&shared_conn, &lesson_id).expect("bump");
+        });
+        lesson_id
+    }
+
+    fn ranking_home() -> tempfile::TempDir {
+        let lessons_home = work_laptop_home();
+        ["printer jam", "paper stuck", "toner low"]
+            .iter()
+            .for_each(|title| {
+                add_shared(lessons_home.path(), title, "unrelated", None, 0);
+            });
+        lessons_home
+    }
+
+    fn mcp_search_ids(lessons_home: &Path, arguments: Value) -> Vec<String> {
+        let replies: Vec<Value> = exchange(
+            lessons_home,
+            &[tool_call("search", "search_lessons", arguments)],
+        );
+        let hits: Vec<Value> =
+            serde_json::from_str(tool_text(&replies[0])).expect("search result is JSON");
+        hits.iter()
+            .map(|hit| hit["id"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// A strong never-reminded match and a weak reminded one; both share every query word. Returns (strong, weak).
+    fn strong_and_reminded_weak(lessons_home: &Path) -> (String, String) {
+        let strong_id: String = add_shared(lessons_home, RANKING_QUERY, "strong match", None, 0);
+        let weak_id: String = add_shared(
+            lessons_home,
+            "the reminded lesson",
+            &format!("long problem text in which the {RANKING_QUERY} at last"),
+            None,
+            REMINDED_BUMPS,
+        );
+        (strong_id, weak_id)
+    }
+
+    #[test]
+    fn search_ranks_a_reminded_lesson_first() {
+        let lessons_home = ranking_home();
+        let (strong_id, weak_id) = strong_and_reminded_weak(lessons_home.path());
+        let fts_query: String = query::fts_query_from_text(RANKING_QUERY).expect("usable words");
+        let score_order: Vec<String> = store::search_all(
+            &db::open_existing_domains(lessons_home.path(), &[Domain::Shared]).expect("open"),
+            &fts_query,
+            usize::MAX,
+        )
+        .expect("search_all")
+        .into_iter()
+        .map(|hit| hit.lesson.id)
+        .collect();
+        assert_eq!(
+            score_order,
+            [strong_id.clone(), weak_id.clone()],
+            "tripwire: text score alone puts the strong match first"
+        );
+        assert_eq!(
+            mcp_search_ids(lessons_home.path(), json!({ "query": RANKING_QUERY })),
+            [weak_id, strong_id]
+        );
+    }
+
+    #[test]
+    fn search_limit_keeps_the_reminded_lesson() {
+        let lessons_home = ranking_home();
+        let (_strong_id, weak_id) = strong_and_reminded_weak(lessons_home.path());
+        assert_eq!(
+            mcp_search_ids(
+                lessons_home.path(),
+                json!({ "query": RANKING_QUERY, "limit": 1 })
+            ),
+            [weak_id]
+        );
+    }
+
+    #[test]
+    fn search_applies_the_relevance_bar() {
+        let lessons_home = ranking_home();
+        let strong_id: String =
+            add_shared(lessons_home.path(), RANKING_QUERY, "strong match", None, 0);
+        add_shared(
+            lessons_home.path(),
+            "registry outage",
+            "weak match",
+            None,
+            REMINDED_BUMPS,
+        );
+        assert_eq!(
+            mcp_search_ids(lessons_home.path(), json!({ "query": RANKING_QUERY })),
+            [strong_id]
+        );
+    }
+
+    #[test]
+    fn raw_search_skips_the_bar_and_ranks_by_reminders() {
+        const RAW_QUERY: &str = "registry OR vault";
+        let lessons_home = ranking_home();
+        let reminded_id: String = add_shared(
+            lessons_home.path(),
+            "registry outage",
+            "weak match",
+            None,
+            REMINDED_BUMPS,
+        );
+        assert!(
+            mcp_search_ids(lessons_home.path(), json!({ "query": RAW_QUERY })).is_empty(),
+            "tripwire: as plain text the lesson shares one of two words and fails the bar"
+        );
+        assert_eq!(
+            mcp_search_ids(
+                lessons_home.path(),
+                json!({ "query": RAW_QUERY, "raw": true })
+            ),
+            [reminded_id]
+        );
+    }
+
+    #[test]
+    fn search_has_no_current_repo_boost() {
+        let lessons_home = ranking_home();
+        let current_dir_name: String = std::env::current_dir()
+            .expect("current dir")
+            .file_name()
+            .map(|dir_name| dir_name.to_string_lossy().into_owned())
+            .expect("dir name");
+        let here_id: String = add_shared(
+            lessons_home.path(),
+            RANKING_QUERY,
+            "strong match",
+            Some(&current_dir_name),
+            0,
+        );
+        let elsewhere_id: String = add_shared(
+            lessons_home.path(),
+            "the reminded lesson",
+            &format!("long problem text in which the {RANKING_QUERY} at last"),
+            Some("some-other-repo"),
+            REMINDED_BUMPS,
+        );
+        assert_eq!(
+            mcp_search_ids(lessons_home.path(), json!({ "query": RANKING_QUERY })),
+            [elsewhere_id, here_id]
+        );
+    }
+
+    #[test]
+    fn search_repeated_in_one_session_returns_the_same_list() {
+        let lessons_home = ranking_home();
+        strong_and_reminded_weak(lessons_home.path());
+        let search_call: Value = tool_call(
+            "search",
+            "search_lessons",
+            json!({ "query": RANKING_QUERY }),
+        );
+        let replies: Vec<Value> =
+            exchange(lessons_home.path(), &[search_call.clone(), search_call]);
+        assert!(!tool_text(&replies[0]).is_empty());
+        assert_eq!(tool_text(&replies[0]), tool_text(&replies[1]));
     }
 
     #[test]
