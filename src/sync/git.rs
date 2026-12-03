@@ -1224,6 +1224,8 @@ mod tests {
     fn a_run_that_outlives_its_deadline_leaves_no_running_git() {
         const GONE_WITHIN_MS: u64 = 1_000;
         const GONE_POLL_MS: u64 = 20;
+        // SHORT_DEADLINE_MS doubled on each attempt; every deadline stays under the alias's SLOW_SSH_SLEEP_SECS sleep.
+        const DEADLINE_DOUBLINGS: u32 = 4;
         // The alias shell is git's child, so its parent id is git's own: the file holds the process that must be killed.
         let temp_dir = tempfile::tempdir().unwrap();
         let pid_file: PathBuf = temp_dir.path().join("git.pid");
@@ -1231,16 +1233,27 @@ mod tests {
             "alias.hang=!echo $PPID > '{}'; sleep {SLOW_SSH_SLEEP_SECS}",
             pid_file.display()
         );
-        let result = no_global_config_runner(temp_dir.path(), "ssh").run_with_deadline(
-            &["-c", &alias, "hang"],
-            Duration::from_millis(SHORT_DEADLINE_MS),
-        );
-        assert!(result.is_err(), "the run outlived its deadline");
-        let git_pid: String = fs::read_to_string(&pid_file).unwrap().trim().to_string();
+        let runner = no_global_config_runner(temp_dir.path(), "ssh");
+        // On a loaded machine git can be killed before it starts the alias shell: no pid is written and that run proves
+        // nothing, so it is retried with a doubled deadline. A file that does not parse as a pid (the shell was killed
+        // between creating and writing it) is retried too: an empty pid would make `kill -0` pass for nothing.
+        let fn_git_pid_after_deadline = |doubling: u32| -> Option<u32> {
+            let result = runner.run_with_deadline(
+                &["-c", &alias, "hang"],
+                Duration::from_millis(SHORT_DEADLINE_MS << doubling),
+            );
+            assert!(result.is_err(), "the run outlived its deadline");
+            fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|pid_text| pid_text.trim().parse::<u32>().ok())
+        };
+        let git_pid: u32 = (0..DEADLINE_DOUBLINGS)
+            .find_map(fn_git_pid_after_deadline)
+            .expect("git never reached the alias within the longest deadline"); // a test: the panic is the failure report
         let started = Instant::now();
         let fn_git_is_running = || {
             Command::new("kill")
-                .args(["-0", &git_pid])
+                .args(["-0", &git_pid.to_string()])
                 .stderr(Stdio::null())
                 .status()
                 .unwrap()
