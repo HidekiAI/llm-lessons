@@ -7,8 +7,8 @@ the MCP half of #19. Evidence in [the detail doc](PLAN-2026-12-01-cli-first-mcp-
 
 ## Status
 
-Status 2026-12-01: plan gated 95/100 (iteration 2); S0-S4 done, S5 (review, push) in progress. Branch `feat/cli-first-mcp-opt-in`. #19 stays open until #33
-lands (D3). Current step: S0.
+Status 2026-12-03: done. Plan gated 95/100 (iteration 2); S0-S5 done, on trunk at `ba3334e`. #19 closed once #33
+landed (D3). Current step: none.
 
 ## Requirements
 
@@ -93,7 +93,7 @@ commit hash.
 | S2 | done | `49e9109`; `setup.sh --test` 87 PASS, 0 FAIL; 10 mutations red (two first stayed green, closed by a dry-run no-note case and a logged skip) | Design table, `setup.sh:572-610`, `setup.sh:786-788`, `setup.sh:1001-1002` | S1 is not done |
 | S3 | done | `1fb9142`; `cargo test skill_` 2 passed; mutation red; `grep -ci mcp SKILL.md` 0 | `SKILL.md`, `main.rs:839-844` | S2 is not done |
 | S4 | done | `2fd0193`; `--mcp` at README 37, 115 and 320 row; `without a shell tool` 1 | `README.md:37`, `113-120`, `318` | S3 is not done |
-| S5 | todo | | all Evidence above | any step is not done |
+| S5 | done | review rounds 94, 96, 99, 100/100 (final round: 0 findings; earlier findings all fixed); fixes `2cd50da`, `d05f514`, `4e73126`, `f8388cc`, `ba3334e` (time-bounded MCP checks, whole-name opencode match, logged missing perl, raw query test uses `regis* OR vault`); cargo 303, 41, 2, 2, 5 passed; `setup.sh --test` 90 PASS, 0 FAIL; pushed `4c6232b..ba3334e` | all Evidence above | any step is not done |
 
 ## Standing constraints
 
