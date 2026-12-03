@@ -618,10 +618,14 @@ register_agent() {
 # Runs one detection command with stdin closed, stderr dropped and a time bound, so a hung or prompting agent CLI
 # cannot stall setup. perl because macOS has no `timeout`; the alarm survives exec, so SIGALRM kills the command itself.
 # The braces also hide the shell's own "Alarm clock" job message; perl's, the command's and that message are dropped,
-# while the timeout warning after them still reaches the terminal. A missing perl reads as "not registered", the safe
-# direction. Prints the command's stdout.
+# while the timeout warning after them still reaches the terminal. A missing perl is logged and reads as "not
+# registered", the safe direction. Prints the command's stdout.
 run_bounded_detection() {
     local detection_status=0
+    if ! command -v perl >/dev/null 2>&1; then
+        log_step "WARNING: perl not found, so '$*' was not run; treated as not registered"
+        return 1
+    fi
     { perl -e 'alarm shift; exec @ARGV or exit 127' "$mcp_check_timeout_seconds" "$@" </dev/null; } 2>/dev/null \
         || detection_status=$?
     [[ $detection_status -ne $EXIT_TIMED_OUT ]] \
@@ -1132,6 +1136,12 @@ run_mcp_note_self_test() {
                 "$(tail -n 1 <<<"${agent_note#*:}")"
         done | sed 's/|$//')"
     rm -f "$test_root/calls.log"
+    # A PATH with the fakes and the tools log_step needs, but no perl.
+    mkdir -p "$test_root/no-perl-bin"
+    for tool_name in mkdir date tee; do ln -s "$(command -v "$tool_name")" "$test_root/no-perl-bin/$tool_name"; done
+    first_note="$(fn_note_output claude 0 '' false "$fake_bin:$test_root/no-perl-bin")"
+    check_equal "mcp note: without perl the check is logged as not run, with no note, no call and status 0" "1 0 status 0 0" \
+        "$(grep -cF "WARNING: perl not found, so 'claude mcp get lessons' was not run" <<<"$first_note") $(grep -c '^note:' <<<"$first_note") $(tail -n 1 <<<"$first_note") $(cat "$test_root/calls.log" 2>/dev/null | grep -c 'mcp get')"
     check_equal "mcp note: an agent that is not installed is logged as skipped, with no note and no call" "skip claude MCP check: not installed status 0 0" \
         "$(fn_note_output claude 0 '' false /usr/bin:/bin | tr '\n' ' ')$(cat "$test_root/calls.log" 2>/dev/null | wc -l | tr -d ' ')"
 }
